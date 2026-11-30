@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#120b07" />
 <link rel="stylesheet" href="style.css" />
 <style>
-  .pm { max-width: 820px; margin: 0 auto; padding: 16px 14px 120px; color: #f4ead8; }
+  .pm { max-width: 820px; margin: 0 auto; padding: 16px 14px 40px; color: #f4ead8; }
   .pm a.voltar { color: #e06e28; font-size: 14px; }
   .pm h1 { font-family: "Alfa Slab One", Georgia, serif; font-size: 26px; margin: 8px 0 4px; color: #f4ead8; }
   .pm .sub { color: #b9a58f; font-size: 14px; margin: 0 0 14px; }
@@ -26,9 +26,12 @@
   .pm .item.marcado { border-color: #25d366; }
   .pm .novo { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; margin-top: 8px; }
   .pm .novo input { font-size: 15px; padding: 8px; }
-  .pm .acoes { position: fixed; left: 0; right: 0; bottom: 0; background: #120b07; border-top: 1px solid #3a2820; padding: 10px 14px; display: flex; gap: 10px; align-items: center; justify-content: center; }
-  .pm .acoes .resumo { font-size: 13px; color: #b9a58f; flex: 1; }
-  .pm .acoes button { background: #25d366; color: #062; border: 0; border-radius: 10px; padding: 14px 18px; font-weight: 700; font-size: 16px; cursor: pointer; }
+  .pm .acoes { display: flex; gap: 10px; align-items: center; }
+  .pm .acoes button { border: 0; border-radius: 10px; padding: 12px 16px; font-size: 15px; cursor: pointer; }
+  .pm .finalizar { margin-top: 26px; padding: 18px 16px; background: #1d1310; border: 1px solid #3a2820; border-radius: 16px; text-align: center; }
+  .pm .finalizar .resumo { font-size: 15px; color: #f4ead8; margin-bottom: 14px; }
+  .pm .finalizar button { width: 100%; background: #25d366; color: #fff; border: 0; border-radius: 14px; padding: 20px 16px; font-weight: 800; font-size: 20px; letter-spacing: .3px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 211, 102, .35); }
+  .pm .finalizar button:active { transform: translateY(1px); box-shadow: 0 3px 10px rgba(37, 211, 102, .35); }
   .pm .aviso { background: #2a1b15; border-left: 4px solid #e06e28; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 12px 0; display: none; }
   .pm .aviso.ativo { display: block; }
   @media (max-width: 560px) {
@@ -66,12 +69,12 @@
   </div>
 
   <div class="aviso" id="aviso"></div>
-</main>
 
-<div class="acoes">
-  <div class="resumo" id="resumo">Nenhum item marcado</div>
-  <button type="button" id="enviar">Gerar PDF e enviar</button>
-</div>
+  <div class="finalizar">
+    <div class="resumo" id="resumo">Nenhum item marcado</div>
+    <button type="button" id="enviar">📄 Gerar PDF e enviar no WhatsApp</button>
+  </div>
+</main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
