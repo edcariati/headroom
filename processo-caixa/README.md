@@ -6,7 +6,11 @@ cliente, deixando o processo pronto para dar entrada na Caixa.
 
 ## Status
 - [x] Estrutura do processo criada
-- [ ] Receber base-exemplo de um cliente já montado (Edson vai enviar)
+- [x] Pasta do Drive "AUTOMACAO DOC CAIXA" criada; PCI-modelo lida (aba principal)
+- [ ] Receber arquivos da nova cliente (soltos, até 10 MB cada) e preencher a PCI
+- [ ] Lançar CMO e SCPO (órgãos do governo): Edson lança fisicamente; eu monto os dados e lembro (confirmar o que cada sigla significa)
+- [ ] CRONOGRAMA: lembrar sempre. Conferir % acumulado contra a curva de referência da Caixa
+- [ ] Definir os balizadores da planilha (incidência mín/máx por serviço, curva do cronograma, prazo, BDI) e registrar os apontamentos
 - [ ] Definir campos do banco de dados (cliente, imóvel, valores, documentos)
 - [ ] Definir modelo da planilha Excel e regras de conferência
 - [ ] Automatizar: dados do cliente -> planilha + relatório de conferência
@@ -32,3 +36,10 @@ cliente, deixando o processo pronto para dar entrada na Caixa.
 >    e me informe o e-mail e a senha de acesso;
 > 2. Me informe seu CPF e a senha do Gov.br para emissão de documentos.
 > Ao final do processo, oriento você a trocar as senhas e reativar o 2 fatores.
+
+## Balizadores da PCI (da planilha da Caixa)
+- Incidência % mínima e máxima por serviço (19 itens): coluna "OK" ou alerta.
+- BDI: referência de 6% (indicado na planilha).
+- Cronograma: % acumulado proposto x curva de referência; alerta "Supera o limite".
+- Prazo de obra: se menor que a referência, exige justificativa.
+- Totais: terreno + serviços (+ BDI) = custo total de produção; valor por m².
