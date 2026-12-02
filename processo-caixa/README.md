@@ -43,3 +43,12 @@ cliente, deixando o processo pronto para dar entrada na Caixa.
 - Cronograma: % acumulado proposto x curva de referência; alerta "Supera o limite".
 - Prazo de obra: se menor que a referência, exige justificativa.
 - Totais: terreno + serviços (+ BDI) = custo total de produção; valor por m².
+
+## Atualização da planilha da Caixa (verificação mensal)
+A PCI da Caixa pode mudar (faixas de incidência, BDI, curvas, prazos, listas, campos).
+- Antes de preencher qualquer proposta, confirmar com o Edson se a PCI em uso é a versão vigente.
+- Pelo menos 1x por mês: conferir se há versão nova e comparar com `BALIZADORES.md`.
+- Lembrete mensal agendado: todo dia 1, 10h17 (horário de Brasília).
+- Base atual: `PCI ATUALIZADA.xls`, MD5 `5440b470d0dd8e834b10528a4d1a78bb`.
+  O arquivo não traz número de versão, então a comparação é pelo conteúdo (faixas, curvas e listas).
+- Se mudar algo: atualizar `BALIZADORES.md`, o protocolo visual e registrar a data da mudança.
