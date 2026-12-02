@@ -1,0 +1,7 @@
+# Dados de clientes nunca vão para o Git
+dados_*.json
+!dados_exemplo.json
+*.xls
+*.xlsx
+*.pdf
+clientes/
