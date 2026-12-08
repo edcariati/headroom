@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Registro de sobras · Escritório Petiscos &amp; Cia</title>
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#120b07" />
+<link rel="stylesheet" href="style.css" />
+<style>
+  .rs { max-width: 760px; margin: 0 auto; padding: 16px 14px 40px; color: #f4ead8; }
+  .rs h1 { font-family: "Alfa Slab One", Georgia, serif; font-size: 26px; margin: 8px 0 4px; color: #f4ead8; }
+  .rs .sub { color: #b9a58f; font-size: 14px; margin: 0 0 14px; }
+  .rs label { display: block; font-size: 13px; font-weight: 700; margin: 12px 0 4px; color: #f4ead8; }
+  .rs input, .rs select { width: 100%; font: inherit; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #5a4032; background: #1d1310; color: #f4ead8; margin: 0; }
+  .rs .campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .rs .turnos { display: flex; gap: 8px; }
+  .rs .turnos button { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #5a4032; background: #2a1b15; color: #f4ead8; font-size: 16px; cursor: pointer; }
+  .rs .turnos button.ativo { background: #e06e28; border-color: #e06e28; color: #120b07; font-weight: 700; }
+  .rs .linha { display: grid; grid-template-columns: 2fr 1fr 1fr 44px; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .rs .linha .outro { grid-column: 1 / -1; }
+  .rs .remover { height: 42px; border: 0; border-radius: 8px; background: #3a2820; color: #f4ead8; font-size: 18px; cursor: pointer; }
+  .rs .secundario { background: #3a2820; color: #f4ead8; border: 0; border-radius: 10px; padding: 12px 16px; font-size: 15px; cursor: pointer; }
+  .rs .finalizar { margin-top: 22px; padding: 18px 16px; background: #1d1310; border: 1px solid #3a2820; border-radius: 16px; text-align: center; }
+  .rs .finalizar button { width: 100%; background: #25d366; color: #fff; border: 0; border-radius: 14px; padding: 20px 16px; font-weight: 800; font-size: 19px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 211, 102, .35); }
+  .rs .aviso { background: #2a1b15; border-left: 4px solid #e06e28; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 12px 0; display: none; }
+  .rs .aviso.ativo { display: block; }
+  @media (max-width: 560px) {
+    .rs .campos { grid-template-columns: 1fr; }
+    .rs .linha { grid-template-columns: 1fr 1fr 44px; }
+    .rs .linha .item { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body class="painel-bg">
+<main class="rs">
+  <h1>Registro de sobras</h1>
+  <p class="sub">Ao final de cada turno, pese tudo o que foi produzido e não foi vendido (arroz, feijão, misturas, prato do dia), preencha e envie. O PDF vai para o WhatsApp do restaurante.</p>
+
+  <div class="campos">
+    <div><label for="data">Data</label><input id="data" type="date" /></div>
+    <div><label for="horario">Horário</label><input id="horario" type="time" /></div>
+  </div>
+  <label>Turno</label>
+  <div class="turnos" id="turnos"></div>
+  <label for="responsavel">Responsável</label>
+  <input id="responsavel" type="text" maxlength="60" placeholder="Nome de quem pesou" />
+
+  <label>Itens e quantidades</label>
+  <div id="itens"></div>
+  <button type="button" class="secundario" id="adicionar">+ Adicionar item</button>
+
+  <div class="aviso" id="aviso"></div>
+
+  <div class="finalizar">
+    <button type="button" id="enviar">⚖️ Gerar PDF e enviar no WhatsApp</button>
+  </div>
+</main>
+
+<script src="cardapio-dados.js"></script>
+<script src="desperdicio-itens.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+  // Versão sem servidor do controle de desperdício: gera o PDF das sobras do turno e envia ao
+  // WhatsApp do restaurante. As colunas de custo e valor vão em branco para o cálculo depois.
+  const WHATSAPP_RESTAURANTE = '5515992436632';
+  const TURNOS = ['Manhã', 'Tarde', 'Noite'];
+  const UNIDADES = ['kg', 'unid.', 'porção'];
+  const OUTRO = '__outro__';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let turno = null;
+
+  const OPCOES = window.desperdicioGrupos()
+    .map((g) => `<optgroup label="${esc(g.titulo)}">${g.itens.map((n) => `<option>${esc(n)}</option>`).join('')}</optgroup>`)
+    .join('') + `<option value="${OUTRO}">Outro (escrever)</option>`;
+
+  function aviso(texto) { $('aviso').textContent = texto; $('aviso').classList.toggle('ativo', !!texto); }
+
+  function renderTurnos() {
+    $('turnos').innerHTML = TURNOS.map((t) => `<button type="button" data-turno="${t}" class="${t === turno ? 'ativo' : ''}">${t}</button>`).join('');
+  }
+  $('turnos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-turno]');
+    if (b) { turno = b.dataset.turno; renderTurnos(); }
+  });
+
+  function novaLinha() {
+    const div = document.createElement('div');
+    div.className = 'linha';
+    div.innerHTML = `
+      <select class="item" aria-label="Item"><option value="">Escolha o item…</option>${OPCOES}</select>
+      <input class="qtd" type="text" inputmode="decimal" placeholder="Qtd." aria-label="Quantidade" />
+      <select class="un" aria-label="Unidade">${UNIDADES.map((u) => `<option>${u}</option>`).join('')}</select>
+      <button type="button" class="remover" title="Remover">×</button>
+      <input class="outro" type="text" maxlength="120" placeholder="Nome do item" aria-label="Nome do item" hidden />`;
+    div.querySelector('.item').addEventListener('change', (ev) => { div.querySelector('.outro').hidden = ev.target.value !== OUTRO; });
+    div.querySelector('.remover').addEventListener('click', () => {
+      if ($('itens').children.length > 1) div.remove();
+      else { div.querySelector('.item').value = ''; div.querySelector('.qtd').value = ''; }
+    });
+    $('itens').appendChild(div);
+  }
+  $('adicionar').addEventListener('click', novaLinha);
+
+  function lerItens() {
+    const itens = [];
+    for (const l of $('itens').querySelectorAll('.linha')) {
+      const sel = l.querySelector('.item').value;
+      const item = sel === OUTRO ? l.querySelector('.outro').value.trim() : sel;
+      const qtd = l.querySelector('.qtd').value.trim();
+      if (!item && !qtd) continue;
+      if (!item) throw new Error('Escolha o item de todas as linhas preenchidas.');
+      const n = Number(qtd.replace(',', '.'));
+      if (!(n > 0)) throw new Error(`Informe a quantidade de "${item}".`);
+      itens.push({ item, qtd: n, un: l.querySelector('.un').value });
+    }
+    if (!itens.length) throw new Error('Informe pelo menos um item com a quantidade.');
+    return itens;
+  }
+
+  const diaBR = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+  const num = (v) => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+
+  function montarPdf(d) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const L = 210, M = 14;
+    doc.setFillColor(18, 11, 7); doc.rect(0, 0, L, 30, 'F');
+    doc.setTextColor(244, 234, 216); doc.setFont('times', 'bold'); doc.setFontSize(18);
+    doc.text('ESCRITÓRIO PETISCOS & CIA', M, 14);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(224, 110, 40);
+    doc.text('CONTROLE DE DESPERDÍCIO · SOBRAS DO TURNO', M, 22);
+    doc.setTextColor(30, 30, 30); doc.setFontSize(11);
+    let y = 40;
+    doc.text(`Data: ${diaBR(d.data)}`, M, y);
+    doc.text(`Turno: ${d.turno}`, 70, y);
+    doc.text(`Horário: ${d.horario}`, 120, y);
+    y += 7;
+    doc.text(`Responsável: ${d.responsavel}`, M, y);
+    y += 10;
+    const col = [{ t: 'Item', x: M, w: 78 }, { t: 'Qtd.', x: M + 80, w: 22 }, { t: 'Unid.', x: M + 104, w: 18 }, { t: 'Custo (R$)', x: M + 124, w: 28 }, { t: 'Valor (R$)', x: M + 154, w: 28 }];
+    const cab = () => {
+      doc.setFillColor(224, 110, 40); doc.rect(M, y - 5, L - 2 * M, 7, 'F');
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+      col.forEach((c) => doc.text(c.t, c.x + 1, y)); y += 7;
+      doc.setTextColor(30, 30, 30); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    };
+    cab();
+    d.itens.forEach((it) => {
+      if (y > 275) { doc.addPage(); y = 20; cab(); }
+      doc.text(it.item, col[0].x + 1, y, { maxWidth: col[0].w });
+      doc.text(num(it.qtd), col[1].x + 1, y);
+      doc.text(it.un, col[2].x + 1, y);
+      doc.setDrawColor(190, 190, 190);
+      doc.line(col[3].x + 1, y + 1, col[3].x + col[3].w - 2, y + 1);
+      doc.line(col[4].x + 1, y + 1, col[4].x + col[4].w - 2, y + 1);
+      doc.setDrawColor(220, 220, 220); doc.line(M, y + 2.5, L - M, y + 2.5);
+      y += 8;
+    });
+    const kg = d.itens.filter((i) => i.un === 'kg').reduce((s, i) => s + i.qtd, 0);
+    y += 6;
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Total em kg: ${num(kg)} kg`, M, y);
+    doc.text('Valor total: R$ ____________', 124, y);
+    doc.setFont('helvetica', 'normal');
+    y += 14;
+    doc.text('Assinatura: ____________________________________', M, y);
+    return doc;
+  }
+
+  function texto(d) {
+    let msg = `*CONTROLE DE DESPERDÍCIO - SOBRAS DO TURNO*\nData: ${diaBR(d.data)}\nTurno: ${d.turno} · Horário: ${d.horario}\nResponsável: ${d.responsavel}\n\n*Itens:*\n`;
+    msg += d.itens.map((i) => `- ${i.item}: ${num(i.qtd)} ${i.un}`).join('\n');
+    return msg + '\n\n(PDF em anexo)';
+  }
+
+  $('enviar').addEventListener('click', async () => {
+    aviso('');
+    let d;
+    try {
+      if (!$('data').value) throw new Error('Informe a data.');
+      if (!turno) throw new Error('Escolha o turno.');
+      if (!$('horario').value) throw new Error('Informe o horário.');
+      const responsavel = $('responsavel').value.trim();
+      if (!responsavel) throw new Error('Informe o nome do responsável.');
+      d = { data: $('data').value, turno, horario: $('horario').value, responsavel, itens: lerItens() };
+    } catch (e) { return aviso(e.message); }
+    if (!window.jspdf) return aviso('Não foi possível carregar o gerador de PDF. Verifique a internet e tente de novo.');
+    const doc = montarPdf(d);
+    const nome = `sobras-${d.data}-${d.turno.toLowerCase()}.pdf`;
+    const arquivo = new File([doc.output('blob')], nome, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      try { await navigator.share({ files: [arquivo], title: 'Sobras do turno', text: texto(d) }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    doc.save(nome);
+    setTimeout(() => window.open(`https://wa.me/${WHATSAPP_RESTAURANTE}?text=${encodeURIComponent(texto(d))}`, '_blank'), 600);
+    aviso('O PDF foi baixado. No WhatsApp que abriu, anexe o arquivo e envie.');
+  });
+
+  (function iniciar() {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]));
+    $('data').value = `${p.year}-${p.month}-${p.day}`;
+    $('horario').value = `${p.hour}:${p.minute}`;
+    const h = Number(p.hour);
+    turno = h < 12 ? 'Manhã' : h < 18 ? 'Tarde' : 'Noite';
+    renderTurnos();
+    novaLinha();
+  })();
+</script>
+</body>
+</html>
