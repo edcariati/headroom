@@ -25,6 +25,12 @@
   .rs .finalizar button { width: 100%; background: #25d366; color: #fff; border: 0; border-radius: 14px; padding: 20px 16px; font-weight: 800; font-size: 19px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 211, 102, .35); }
   .rs .aviso { background: #2a1b15; border-left: 4px solid #e06e28; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 12px 0; display: none; }
   .rs .aviso.ativo { display: block; }
+  .rs .fotos { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .rs .foto { display: flex; flex-direction: column; gap: 6px; }
+  .rs .foto-btn { width: 100%; padding: 12px 8px; border-radius: 10px; border: 2px dashed #7a5a46; background: #2a1b15; color: #f4ead8; font-size: 14px; cursor: pointer; }
+  .rs .foto.ok .foto-btn { border: 2px solid #25d366; background: #12301f; }
+  .rs .foto img { width: 100%; max-height: 150px; object-fit: cover; border-radius: 8px; }
+  .rs .linha { padding-bottom: 8px; border-bottom: 1px solid #3a2820; }
   @media (max-width: 560px) {
     .rs .campos { grid-template-columns: 1fr; }
     .rs .linha { grid-template-columns: 1fr 1fr 44px; }
@@ -35,7 +41,7 @@
 <body class="painel-bg">
 <main class="rs">
   <h1>Registro de sobras</h1>
-  <p class="sub">Ao final de cada turno, pese tudo o que foi produzido e não foi vendido (arroz, feijão, misturas, prato do dia), preencha e envie. O PDF vai para o WhatsApp do restaurante.</p>
+  <p class="sub">Ao final de cada turno, pese tudo o que foi produzido e não foi vendido (arroz, feijão, misturas, prato do dia). Para cada item, tire a <b>foto do material</b> e a <b>foto da balança</b> mostrando o peso: elas comprovam o desperdício. O PDF com as fotos vai para o WhatsApp do restaurante.</p>
 
   <div class="campos">
     <div><label for="data">Data</label><input id="data" type="date" /></div>
@@ -93,8 +99,31 @@
       <input class="qtd" type="text" inputmode="decimal" placeholder="Qtd." aria-label="Quantidade" />
       <select class="un" aria-label="Unidade">${UNIDADES.map((u) => `<option>${u}</option>`).join('')}</select>
       <button type="button" class="remover" title="Remover">×</button>
-      <input class="outro" type="text" maxlength="120" placeholder="Nome do item" aria-label="Nome do item" hidden />`;
+      <input class="outro" type="text" maxlength="120" placeholder="Nome do item" aria-label="Nome do item" hidden />
+      <div class="fotos">
+        <div class="foto" data-tipo="material"><button type="button" class="foto-btn">📷 Foto do material</button><input type="file" accept="image/*" capture="environment" hidden /><img alt="Foto do material" hidden /></div>
+        <div class="foto" data-tipo="balança"><button type="button" class="foto-btn">⚖️ Foto da balança</button><input type="file" accept="image/*" capture="environment" hidden /><img alt="Foto da balança" hidden /></div>
+      </div>`;
     div.querySelector('.item').addEventListener('change', (ev) => { div.querySelector('.outro').hidden = ev.target.value !== OUTRO; });
+    div.querySelectorAll('.foto').forEach((box) => {
+      const btn = box.querySelector('.foto-btn'), inp = box.querySelector('input'), img = box.querySelector('img');
+      const rotulo = btn.textContent;
+      btn.addEventListener('click', () => inp.click());
+      inp.addEventListener('change', async () => {
+        const arq = inp.files && inp.files[0];
+        if (!arq) return;
+        btn.disabled = true;
+        try {
+          const f = await lerFoto(arq, `${agora()} · Foto ${box.dataset.tipo === 'balança' ? 'da balança' : 'do material'}`);
+          box._foto = f;
+          img.src = f.data; img.hidden = false;
+          box.classList.add('ok');
+          btn.textContent = '✔ ' + rotulo.replace(/^\S+\s/, '') + ' (trocar)';
+          aviso('');
+        } catch (e) { aviso(e.message); }
+        finally { btn.disabled = false; inp.value = ''; }
+      });
+    });
     div.querySelector('.remover').addEventListener('click', () => {
       if ($('itens').children.length > 1) div.remove();
       else { div.querySelector('.item').value = ''; div.querySelector('.qtd').value = ''; }
@@ -113,7 +142,10 @@
       if (!item) throw new Error('Escolha o item de todas as linhas preenchidas.');
       const n = Number(qtd.replace(',', '.'));
       if (!(n > 0)) throw new Error(`Informe a quantidade de "${item}".`);
-      itens.push({ item, qtd: n, un: l.querySelector('.un').value });
+      const material = l.querySelector('.foto[data-tipo="material"]')._foto;
+      const balanca = l.querySelector('.foto[data-tipo="balança"]')._foto;
+      if (!material || !balanca) throw new Error(`Tire as duas fotos de "${item}": do material e da balança.`);
+      itens.push({ item, qtd: n, un: l.querySelector('.un').value, fotos: { material, balanca } });
     }
     if (!itens.length) throw new Error('Informe pelo menos um item com a quantidade.');
     return itens;
@@ -166,7 +198,51 @@
     doc.setFont('helvetica', 'normal');
     y += 14;
     doc.text('Assinatura: ____________________________________', M, y);
+
+    // Comprovação: uma página por item, com a foto do material e a da balança (carimbadas com data e hora).
+    d.itens.forEach((it, i) => {
+      doc.addPage();
+      doc.setFillColor(18, 11, 7); doc.rect(0, 0, L, 18, 'F');
+      doc.setTextColor(244, 234, 216); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+      doc.text(`COMPROVAÇÃO ${i + 1} DE ${d.itens.length}`, M, 11);
+      doc.setTextColor(30, 30, 30); doc.setFontSize(12);
+      doc.text(`${it.item} — ${num(it.qtd)} ${it.un}`, M, 28, { maxWidth: L - 2 * M });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      doc.text(`${diaBR(d.data)} · ${d.turno} · ${d.horario} · ${d.responsavel}`, M, 35);
+      const w = (L - 2 * M - 6) / 2;
+      [['Foto do material', it.fotos.material], ['Foto da balança', it.fotos.balanca]].forEach(([titulo, f], k) => {
+        const x = M + k * (w + 6);
+        const h = Math.min(130, w * f.h / f.w);
+        doc.setFont('helvetica', 'bold'); doc.text(titulo, x, 44);
+        doc.addImage(f.data, 'JPEG', x, 48, w, h);
+      });
+    });
     return doc;
+  }
+
+  const agora = () => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(',', '');
+
+  // Reduz a foto (para o PDF não ficar pesado) e carimba data e hora no rodapé da imagem.
+  function lerFoto(arquivo, legenda) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(arquivo);
+      const img = new Image();
+      img.onload = () => {
+        const esc = Math.min(1, 900 / Math.max(img.width, img.height));
+        const w = Math.round(img.width * esc), h = Math.round(img.height * esc);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, w, h);
+        const fs = Math.max(18, Math.round(Math.max(w, h) / 36)), faixa = Math.round(fs * 1.8);
+        g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(0, h - faixa, w, faixa);
+        g.fillStyle = '#fff'; g.font = `bold ${fs}px sans-serif`; g.fillText(legenda, 10, h - Math.round(faixa * 0.3));
+        URL.revokeObjectURL(url);
+        resolve({ data: c.toDataURL('image/jpeg', 0.7), w, h });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a foto. Tente de novo.')); };
+      img.src = url;
+    });
   }
 
   function texto(d) {
