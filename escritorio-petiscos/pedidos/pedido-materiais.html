@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Pedido de materiais · Escritório Petiscos &amp; Cia</title>
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#120b07" />
+<link rel="stylesheet" href="style.css" />
+<style>
+  .pm { max-width: 820px; margin: 0 auto; padding: 16px 14px 40px; color: #f4ead8; }
+  .pm a.voltar { color: #e06e28; font-size: 14px; }
+  .pm h1 { font-family: "Alfa Slab One", Georgia, serif; font-size: 26px; margin: 8px 0 4px; color: #f4ead8; }
+  .pm .sub { color: #b9a58f; font-size: 14px; margin: 0 0 14px; }
+  .pm label { display: block; font-size: 13px; font-weight: 700; margin: 10px 0 4px; color: #f4ead8; }
+  .pm input, .pm select { width: 100%; font: inherit; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #5a4032; background: #1d1310; color: #f4ead8; }
+  .pm .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 6px; }
+  .pm .tabs button { background: #2a1b15; color: #f4ead8; border: 1px solid #5a4032; border-radius: 999px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  .pm .tabs button.ativo { background: #e06e28; border-color: #e06e28; color: #120b07; font-weight: 700; }
+  .pm .busca { margin: 8px 0 10px; }
+  .pm .grupo { margin: 14px 0 6px; font-size: 14px; font-weight: 700; color: #e06e28; text-transform: uppercase; letter-spacing: .5px; }
+  .pm .item { display: grid; grid-template-columns: 1fr 74px 96px; gap: 8px; align-items: center; background: #1d1310; border: 1px solid #3a2820; border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .pm .item .nome { font-size: 15px; }
+  .pm .item .un { color: #b9a58f; font-size: 13px; }
+  .pm .item input { padding: 6px; font-size: 15px; text-align: center; }
+  .pm .item.marcado { border-color: #25d366; }
+  .pm .novo { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .pm .novo input { font-size: 15px; padding: 8px; }
+  .pm .acoes { display: flex; gap: 10px; align-items: center; }
+  .pm .acoes button { border: 0; border-radius: 10px; padding: 12px 16px; font-size: 15px; cursor: pointer; }
+  .pm .finalizar { margin-top: 26px; padding: 18px 16px; background: #1d1310; border: 1px solid #3a2820; border-radius: 16px; text-align: center; }
+  .pm .finalizar .resumo { font-size: 15px; color: #f4ead8; margin-bottom: 14px; }
+  .pm .finalizar button { width: 100%; background: #25d366; color: #fff; border: 0; border-radius: 14px; padding: 20px 16px; font-weight: 800; font-size: 20px; letter-spacing: .3px; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 211, 102, .35); }
+  .pm .finalizar button:active { transform: translateY(1px); box-shadow: 0 3px 10px rgba(37, 211, 102, .35); }
+  .pm .aviso { background: #2a1b15; border-left: 4px solid #e06e28; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 12px 0; display: none; }
+  .pm .aviso.ativo { display: block; }
+  @media (max-width: 560px) {
+    .pm .item { grid-template-columns: 1fr 66px; }
+    .pm .item .qtdwrap { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body class="painel-bg">
+<main class="pm">
+  <a class="voltar" href="/">← Voltar ao início</a>
+  <h1>Pedido de materiais</h1>
+  <p class="sub">Escolha o setor, marque os itens e informe a quantidade. Ao final, o PDF do pedido é gerado para enviar ao WhatsApp do restaurante.</p>
+
+  <div class="tabs" id="tabs"></div>
+
+  <label for="data">Data</label>
+  <input id="data" type="date" />
+  <label for="responsavel">Responsável</label>
+  <input id="responsavel" type="text" placeholder="Nome de quem está pedindo" />
+
+  <label for="busca">Buscar item</label>
+  <input id="busca" class="busca" type="search" placeholder="Ex.: rúcula, cerveja, limpeza" />
+
+  <div id="lista"></div>
+
+  <div class="grupo">Item que não está na lista</div>
+  <div class="novo">
+    <input id="novo-nome" placeholder="Item" />
+    <input id="novo-un" placeholder="Unid." />
+    <input id="novo-qtd" placeholder="Qtd." inputmode="decimal" />
+  </div>
+  <div class="acoes" style="position:static;border:0;padding:12px 0 0;justify-content:flex-start;">
+    <button type="button" id="add-novo" style="background:#3a2820;color:#f4ead8;">+ Adicionar à lista</button>
+  </div>
+
+  <div class="aviso" id="aviso"></div>
+
+  <div class="finalizar">
+    <div class="resumo" id="resumo">Nenhum item marcado</div>
+    <button type="button" id="enviar">📄 Gerar PDF e enviar no WhatsApp</button>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+  // Número do WhatsApp do restaurante (DDI + DDD + número, só dígitos).
+  const WHATSAPP_RESTAURANTE = '5515992436632';
+  const CATALOGO = {"Lanchonete": [{"cat": "Carnes e proteínas", "itens": [{"nome": "Carne bovina 180 g", "un": "unid."}, {"nome": "Carne vegana 115 g", "un": "unid."}, {"nome": "Filé de frango", "un": "kg"}, {"nome": "Linguiça toscana", "un": "kg"}, {"nome": "Bacon", "un": "kg"}]}, {"cat": "Queijos e laticínios", "itens": [{"nome": "Queijo muçarela", "un": "kg"}, {"nome": "Queijo cheddar", "un": "kg"}, {"nome": "Queijo provolone", "un": "kg"}, {"nome": "Queijo gorgonzola", "un": "kg"}, {"nome": "Catupiry", "un": "kg"}, {"nome": "Queijo de caju (vegano)", "un": "kg"}, {"nome": "Manteiga", "un": "kg"}, {"nome": "Leite", "un": "L"}]}, {"cat": "Pães", "itens": [{"nome": "Pão filão (vegano)", "un": "unid."}, {"nome": "Pão brioche", "un": "unid."}, {"nome": "Pão australiano", "un": "unid."}]}, {"cat": "Hortifruti", "itens": [{"nome": "Tomate", "un": "kg"}, {"nome": "Rúcula", "un": "maço"}, {"nome": "Cebola roxa", "un": "kg"}, {"nome": "Repolho roxo", "un": "unid."}, {"nome": "Abacaxi", "un": "unid."}, {"nome": "Batata palito (cestinha)", "un": "kg"}, {"nome": "Batata smile", "un": "kg"}, {"nome": "Alho congelado", "un": "kg"}, {"nome": "Limão", "un": "kg"}, {"nome": "Pimenta biquinho", "un": "kg"}]}, {"cat": "Molhos, condimentos e insumos", "itens": [{"nome": "Maionese", "un": "kg"}, {"nome": "Molho barbecue", "un": "kg"}, {"nome": "Mel", "un": "kg"}, {"nome": "Doce de leite", "un": "kg"}, {"nome": "Goiabada cremosa", "un": "kg"}, {"nome": "Anéis de cebola empanados", "un": "kg"}, {"nome": "Doritos", "un": "pct."}, {"nome": "Óleo para maionese", "un": "L"}, {"nome": "Sal parrilla com pimenta", "un": "kg"}]}, {"cat": "Embalagens, descartáveis e limpeza", "itens": [{"nome": "Caixa para lanche", "un": "unid."}, {"nome": "Caixa para combo", "un": "unid."}, {"nome": "Saco kraft", "un": "pct."}, {"nome": "Bobina de saquinho", "un": "rolo"}, {"nome": "Papel acoplado", "un": "pct."}, {"nome": "Papel interfolha", "un": "pct."}, {"nome": "Pote para maionese", "un": "unid."}, {"nome": "Colher para maionese", "un": "pct."}, {"nome": "Palito para taco", "un": "cx."}, {"nome": "Grampos", "un": "cx."}, {"nome": "Guardanapo", "un": "pct."}, {"nome": "Sachê de ketchup", "un": "cx."}, {"nome": "Sachê de maionese", "un": "cx."}, {"nome": "Sachê de mostarda", "un": "cx."}, {"nome": "Luva", "un": "cx."}, {"nome": "Desengordurante", "un": "L"}, {"nome": "Bucha para chapa", "un": "unid."}, {"nome": "Álcool", "un": "L"}]}], "Restaurante": [{"cat": "Carnes e proteínas", "itens": [{"nome": "Peito de frango", "un": "kg"}, {"nome": "Frango passarinho", "un": "kg"}, {"nome": "Bife (carne bovina)", "un": "kg"}, {"nome": "Filé-mignon", "un": "kg"}, {"nome": "Picanha", "un": "kg"}, {"nome": "Contrafilé", "un": "kg"}, {"nome": "Carne", "un": "kg"}, {"nome": "Carne moída (acém / peito bovino / músculo) - depende do valor", "un": "kg"}, {"nome": "Carne de panela (acém / peito / músculo) - depende do valor", "un": "kg"}, {"nome": "Carne suína (bisteca)", "un": "kg"}, {"nome": "Calabresa", "un": "kg"}, {"nome": "Torresmo", "un": "kg"}, {"nome": "Bacon", "un": "kg"}, {"nome": "Salame", "un": "kg"}, {"nome": "Merluza", "un": "kg"}, {"nome": "Filé de merluza", "un": "kg"}, {"nome": "Filé de tilápia", "un": "kg"}]}, {"cat": "Matéria-prima", "itens": [{"nome": "Polenta", "un": "kg"}, {"nome": "Mandioca", "un": "kg"}, {"nome": "Batata", "un": "kg"}, {"nome": "Fubá", "un": "kg"}, {"nome": "Farinha de trigo", "un": "kg"}, {"nome": "Farinha de rosca", "un": "kg"}, {"nome": "Ovos", "un": "bandeja"}, {"nome": "Arroz", "un": "kg"}, {"nome": "Feijão carioca", "un": "kg"}, {"nome": "Feijão preto", "un": "kg"}, {"nome": "Farinha de milho", "un": "kg"}, {"nome": "Farinha de mandioca", "un": "kg"}, {"nome": "Macarrão espaguete nº 8", "un": "pct."}, {"nome": "Batata palito", "un": "kg"}, {"nome": "Massa de espaguete", "un": "kg"}, {"nome": "Nhoque", "un": "kg"}, {"nome": "Massa para lasanha", "un": "pct."}]}, {"cat": "Café da manhã (Café e Bom Dia)", "itens": [{"nome": "Café em pó", "un": "kg"}, {"nome": "Filtro de papel para café", "un": "cx."}, {"nome": "Leite", "un": "L"}, {"nome": "Leite sem lactose", "un": "L"}, {"nome": "Pão francês", "un": "unid."}, {"nome": "Pão de forma", "un": "pct."}, {"nome": "Manteiga", "un": "kg"}, {"nome": "Presunto", "un": "kg"}, {"nome": "Açúcar", "un": "kg"}]}, {"cat": "Laticínios e molhos", "itens": [{"nome": "Queijo muçarela", "un": "kg"}, {"nome": "Maionese", "un": "kg"}, {"nome": "Molho barbecue", "un": "kg"}, {"nome": "Molho de tomate", "un": "unid."}, {"nome": "Creme de leite", "un": "caixa"}, {"nome": "Presunto", "un": "kg"}, {"nome": "Queijo parmesão", "un": "kg"}, {"nome": "Mostarda", "un": "unid."}, {"nome": "Catchup", "un": "unid."}]}, {"cat": "Hortifruti", "itens": [{"nome": "Cebola", "un": "kg"}, {"nome": "Alho descascado", "un": "kg"}, {"nome": "Limão", "un": "kg"}, {"nome": "Salsinha / cheiro-verde", "un": "maço"}, {"nome": "Alface", "un": "unid."}, {"nome": "Tomate", "un": "kg"}, {"nome": "Pepino", "un": "unid."}, {"nome": "Cenoura", "un": "kg"}, {"nome": "Cogumelo champignon", "un": "kg"}, {"nome": "Rúcula", "un": "maço"}, {"nome": "Couve", "un": "maço"}, {"nome": "Laranja", "un": "kg"}, {"nome": "Brócolis", "un": "unid."}, {"nome": "Abobrinha", "un": "kg"}, {"nome": "Beterraba", "un": "kg"}]}, {"cat": "Condimentos e óleos", "itens": [{"nome": "Sal", "un": "kg"}, {"nome": "Pimenta do reino", "un": "kg"}, {"nome": "Vinagre", "un": "L"}, {"nome": "Óleo para fritura", "un": "L"}]}, {"cat": "Feijoada", "itens": [{"nome": "Linguiça calabresa", "un": "kg"}, {"nome": "Costelinha suína", "un": "kg"}, {"nome": "Pé (feijoada)", "un": "kg"}, {"nome": "Orelha (feijoada)", "un": "kg"}, {"nome": "Rabo (feijoada)", "un": "kg"}]}], "Bar e bebidas": [{"cat": "Cervejas", "itens": [{"nome": "Heineken long neck", "un": "unid."}, {"nome": "Budweiser long neck", "un": "unid."}, {"nome": "Corona long neck", "un": "unid."}, {"nome": "Original 300 ml", "un": "unid."}, {"nome": "Brahma 600 ml", "un": "unid."}, {"nome": "Original 600 ml", "un": "unid."}, {"nome": "Budweiser 1 litro", "un": "unid."}, {"nome": "Brahma lata 350 ml", "un": "unid."}, {"nome": "Original lata 350 ml", "un": "unid."}, {"nome": "Budweiser lata 330 ml", "un": "unid."}, {"nome": "Heineken lata 350 ml", "un": "unid."}, {"nome": "Skol Beats 269 ml", "un": "unid."}, {"nome": "Chopp (barril)", "un": "L"}]}, {"cat": "Refrigerantes, águas e outros", "itens": [{"nome": "Refrigerante lata", "un": "unid."}, {"nome": "Refrigerante 600 ml", "un": "unid."}, {"nome": "Refrigerante 1 litro", "un": "unid."}, {"nome": "Refrigerante 1,5 L", "un": "unid."}, {"nome": "Schweppes lata", "un": "unid."}, {"nome": "Chá gelado de pêssego", "un": "unid."}, {"nome": "Suco Del Valle 200 ml", "un": "unid."}, {"nome": "Suco Del Valle 450 ml", "un": "unid."}, {"nome": "Energético Monster", "un": "unid."}, {"nome": "Monster Zero", "un": "unid."}, {"nome": "Água sem gás 500 ml", "un": "unid."}, {"nome": "Água com gás 500 ml", "un": "unid."}, {"nome": "Tônica", "un": "unid."}, {"nome": "H2OH!", "un": "unid."}]}, {"cat": "Sucos naturais", "itens": [{"nome": "Laranja", "un": "kg"}, {"nome": "Abacaxi", "un": "unid."}, {"nome": "Hortelã", "un": "maço"}, {"nome": "Maracujá", "un": "kg"}, {"nome": "Morango", "un": "kg"}, {"nome": "Leite (morango ao leite)", "un": "L"}]}, {"cat": "Drinks (insumos)", "itens": [{"nome": "Cachaça", "un": "L"}, {"nome": "Vodka", "un": "L"}, {"nome": "Licor de pêssego", "un": "L"}, {"nome": "Suco de cranberry", "un": "L"}, {"nome": "Limão", "un": "kg"}, {"nome": "Tangerina", "un": "kg"}, {"nome": "Morango (drinks)", "un": "kg"}, {"nome": "Gelo", "un": "kg"}, {"nome": "Açúcar (caipirinha)", "un": "kg"}]}, {"cat": "Descartáveis do bar", "itens": [{"nome": "Copos (long drink e chope)", "un": "unid."}, {"nome": "Canudos", "un": "pct."}, {"nome": "Guardanapos de bar", "un": "pct."}]}], "Doces e salgadinhos": [{"cat": "Doces", "itens": [{"nome": "Doce de leite", "un": "kg"}, {"nome": "Goiabada cremosa", "un": "kg"}, {"nome": "Mel", "un": "kg"}, {"nome": "Trident X 48,3 g", "un": "unid."}, {"nome": "Kinder Bueno", "un": "unid."}, {"nome": "Kinder Bueno White", "un": "unid."}, {"nome": "Trento Trufa de Chocolate", "un": "unid."}, {"nome": "Tortuguita de Baunilha", "un": "unid."}, {"nome": "Suflair 50 g", "un": "unid."}]}, {"cat": "Salgadinhos e petiscos", "itens": [{"nome": "Doritos", "un": "pct."}, {"nome": "Anéis de cebola empanados", "un": "kg"}, {"nome": "Torresmo", "un": "kg"}, {"nome": "Croquetes", "un": "kg"}, {"nome": "Calabresa", "un": "kg"}, {"nome": "Lay's Rústica", "un": "unid."}, {"nome": "Lay's Clássica", "un": "unid."}, {"nome": "Lay's Sour Cream", "un": "unid."}, {"nome": "Lay's Sensações Frango", "un": "unid."}, {"nome": "Pringles Original 104 g", "un": "unid."}, {"nome": "Pringles Creme e Cebola", "un": "unid."}, {"nome": "Ruffles Original 33 g", "un": "unid."}, {"nome": "Doritos Queijo Nacho 32 g", "un": "unid."}, {"nome": "Cheetos Parmesão", "un": "unid."}, {"nome": "Cheetos Crunchy", "un": "unid."}]}], "Limpeza e descartáveis": [{"cat": "Limpeza", "itens": [{"nome": "Detergente", "un": "L"}, {"nome": "Desengordurante", "un": "L"}, {"nome": "Esponja de aço", "un": "unid."}, {"nome": "Papel toalha", "un": "rolo"}, {"nome": "Álcool 70%", "un": "L"}, {"nome": "Pano de limpeza", "un": "unid."}, {"nome": "Sabão para chapa", "un": "unid."}, {"nome": "Desinfetante", "un": "L"}, {"nome": "Água sanitária", "un": "L"}, {"nome": "Sabão em pó", "un": "kg"}, {"nome": "Esponja", "un": "unid."}]}, {"cat": "Descartáveis e embalagens", "itens": [{"nome": "Papel bobina (chapa)", "un": "rolo"}, {"nome": "Embalagem para entrega", "un": "pct."}, {"nome": "Embalagem de Doritos (porção)", "un": "pct."}, {"nome": "Guardanapos", "un": "pct."}, {"nome": "Sacolas", "un": "pct."}, {"nome": "Embalagem para viagem", "un": "pct."}]}, {"cat": "Sachês e itens de mesa", "itens": [{"nome": "Sachê de sal", "un": "cx."}, {"nome": "Sachê de adoçante (0 cal)", "un": "cx."}, {"nome": "Sachê de açúcar", "un": "cx."}, {"nome": "Sachê de azeite", "un": "cx."}, {"nome": "Sachê de vinagre", "un": "cx."}, {"nome": "Sachê de maionese", "un": "cx."}, {"nome": "Sachê de ketchup", "un": "cx."}, {"nome": "Sachê de mostarda", "un": "cx."}, {"nome": "Sachê de tempero pronto", "un": "cx."}, {"nome": "Palito de dente", "un": "cx."}, {"nome": "Guardanapo de mesa", "un": "pct."}]}]};
+  const SETORES = Object.keys(CATALOGO);
+
+  // seleção guardada por setor: { chave: { nome, un, qtd, extra } }
+  const selecao = {};
+  SETORES.forEach((s) => (selecao[s] = {}));
+  let setorAtual = SETORES[0];
+
+  const $ = (id) => document.getElementById(id);
+  const chave = (cat, nome) => `${cat}|${nome}`;
+
+  function mostrarAviso(texto) {
+    $('aviso').textContent = texto;
+    $('aviso').classList.add('ativo');
+  }
+  function limparAviso() { $('aviso').classList.remove('ativo'); }
+
+  function renderTabs() {
+    $('tabs').innerHTML = '';
+    SETORES.forEach((s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = s;
+      if (s === setorAtual) b.classList.add('ativo');
+      b.addEventListener('click', () => { setorAtual = s; renderTabs(); renderLista(); });
+      $('tabs').appendChild(b);
+    });
+  }
+
+  function renderLista() {
+    const termo = $('busca').value.trim().toLowerCase();
+    const sel = selecao[setorAtual];
+    const lista = $('lista');
+    lista.innerHTML = '';
+    CATALOGO[setorAtual].forEach((grupo) => {
+      const itens = grupo.itens.filter((it) => !termo || it.nome.toLowerCase().includes(termo) || grupo.cat.toLowerCase().includes(termo));
+      if (!itens.length) return;
+      const g = document.createElement('div');
+      g.className = 'grupo';
+      g.textContent = grupo.cat;
+      lista.appendChild(g);
+      itens.forEach((it) => {
+        const k = chave(grupo.cat, it.nome);
+        const row = document.createElement('div');
+        row.className = 'item' + (sel[k] ? ' marcado' : '');
+        row.innerHTML = `
+          <div><div class="nome"></div><div class="un"></div></div>
+          <div class="qtdwrap"><input type="number" min="0" step="any" placeholder="Qtd." inputmode="decimal" /></div>`;
+        row.querySelector('.nome').textContent = it.nome;
+        row.querySelector('.un').textContent = it.un;
+        const input = row.querySelector('input');
+        input.value = sel[k] ? sel[k].qtd : '';
+        input.addEventListener('input', () => {
+          const v = input.value.trim();
+          if (v === '' || Number(v) <= 0) {
+            delete sel[k];
+            row.classList.remove('marcado');
+          } else {
+            sel[k] = { cat: grupo.cat, nome: it.nome, un: it.un, qtd: v, obs: '' };
+            row.classList.add('marcado');
+          }
+          atualizarResumo();
+        });
+        lista.appendChild(row);
+      });
+    });
+    atualizarResumo();
+  }
+
+  function atualizarResumo() {
+    const total = Object.keys(selecao[setorAtual]).length;
+    const todos = SETORES.reduce((n, s) => n + Object.keys(selecao[s]).length, 0);
+    $('resumo').textContent = `${setorAtual}: ${total} item(ns) · total geral: ${todos}`;
+  }
+
+  $('busca').addEventListener('input', renderLista);
+
+  $('add-novo').addEventListener('click', () => {
+    limparAviso();
+    const nome = $('novo-nome').value.trim();
+    const un = $('novo-un').value.trim();
+    const qtd = $('novo-qtd').value.trim();
+    if (!nome) { mostrarAviso('Escreva o nome do item.'); return; }
+    if (!qtd || Number(qtd) <= 0) { mostrarAviso('Informe a quantidade do item.'); return; }
+    const k = chave('Itens adicionados', nome + '#' + Object.keys(selecao[setorAtual]).length);
+    selecao[setorAtual][k] = { cat: 'Itens adicionados', nome, un, qtd, obs: '' };
+    $('novo-nome').value = ''; $('novo-un').value = ''; $('novo-qtd').value = '';
+    renderLista();
+  });
+
+  function formatarData(iso) {
+    if (!iso) return '';
+    const [a, m, d] = iso.split('-');
+    return `${d}/${m}/${a}`;
+  }
+
+  function montarPdf(setor, itens, data, responsavel) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const largura = 210, margem = 14;
+    let y = 16;
+
+    doc.setFillColor(18, 11, 7);
+    doc.rect(0, 0, largura, 30, 'F');
+    doc.setTextColor(244, 234, 216);
+    doc.setFont('times', 'bold'); doc.setFontSize(18);
+    doc.text('ESCRITÓRIO PETISCOS & CIA', margem, 14);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.setTextColor(224, 110, 40);
+    doc.text('PEDIDO DE MATERIAIS · ' + setor.toUpperCase(), margem, 22);
+    y = 40;
+
+    doc.setTextColor(30, 30, 30);
+    doc.setFontSize(11);
+    doc.text(`Data: ${formatarData(data) || '____/____/______'}`, margem, y);
+    doc.text(`Responsável: ${responsavel}`, 110, y);
+    y += 10;
+
+    const colunas = [
+      { t: 'Item', x: margem, w: 80 },
+      { t: 'Unid.', x: margem + 82, w: 18 },
+      { t: 'Qtd.', x: margem + 102, w: 20 },
+      { t: 'Observação', x: margem + 124, w: 70 },
+    ];
+    const cabecalho = () => {
+      doc.setFillColor(224, 110, 40);
+      doc.rect(margem, y - 5, largura - 2 * margem, 7, 'F');
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+      colunas.forEach((c) => doc.text(c.t, c.x + 1, y));
+      y += 6;
+      doc.setTextColor(30, 30, 30); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    };
+    cabecalho();
+
+    let grupoAtual = null;
+    itens.forEach((it) => {
+      if (y > 280) { doc.addPage(); y = 20; cabecalho(); }
+      if (it.cat !== grupoAtual) {
+        grupoAtual = it.cat;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(224, 110, 40);
+        doc.text(it.cat.toUpperCase(), margem, y + 1);
+        doc.setTextColor(30, 30, 30); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        y += 6;
+      }
+      doc.text(String(it.nome), colunas[0].x + 1, y, { maxWidth: colunas[0].w });
+      doc.text(String(it.un || ''), colunas[1].x + 1, y);
+      doc.text(String(it.qtd), colunas[2].x + 1, y);
+      doc.text(String(it.obs || ''), colunas[3].x + 1, y, { maxWidth: colunas[3].w });
+      doc.setDrawColor(200, 200, 200);
+      doc.line(margem, y + 1.8, largura - margem, y + 1.8);
+      y += 6.5;
+    });
+
+    y += 8;
+    doc.setFontSize(10);
+    doc.text(`Total de itens: ${itens.length}`, margem, y);
+    doc.text('Assinatura: ____________________________________', 110, y);
+    return doc;
+  }
+
+  function textoResumo(setor, itens, data, responsavel) {
+    let msg = `*PEDIDO DE MATERIAIS - ${setor.toUpperCase()}*\n`;
+    if (data) msg += `Data: ${formatarData(data)}\n`;
+    msg += `Responsável: ${responsavel}\n\n`;
+    let grupo = null;
+    itens.forEach((it) => {
+      if (it.cat !== grupo) { grupo = it.cat; msg += `\n*${it.cat}*\n`; }
+      msg += `- ${it.nome} - ${it.qtd}${it.un ? ' ' + it.un : ''}\n`;
+    });
+    return msg + '\n(PDF do pedido em anexo)';
+  }
+
+  $('enviar').addEventListener('click', async () => {
+    limparAviso();
+    const responsavel = $('responsavel').value.trim();
+    const data = $('data').value;
+    const itens = Object.values(selecao[setorAtual]);
+    if (!itens.length) { mostrarAviso(`Marque pelo menos um item em ${setorAtual}.`); return; }
+    if (!responsavel) { mostrarAviso('Informe o nome do responsável antes de enviar.'); return; }
+
+    const doc = montarPdf(setorAtual, itens, data, responsavel);
+    const nomeArquivo = `pedido-${setorAtual.replace(/\s+/g, '-').toLowerCase()}-${data || 'sem-data'}.pdf`;
+    const texto = textoResumo(setorAtual, itens, data, responsavel);
+    const blob = doc.output('blob');
+    const arquivo = new File([blob], nomeArquivo, { type: 'application/pdf' });
+
+    // celular com compartilhamento de arquivos: envia o PDF direto na tela de compartilhar
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      try {
+        await navigator.share({ files: [arquivo], title: 'Pedido de materiais', text: texto });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    // alternativa: baixa o PDF e abre o WhatsApp do restaurante com o resumo
+    doc.save(nomeArquivo);
+    setTimeout(() => {
+      window.open(`https://wa.me/${WHATSAPP_RESTAURANTE}?text=${encodeURIComponent(texto)}`, '_blank');
+    }, 600);
+    mostrarAviso('O PDF foi baixado. No WhatsApp que abriu, anexe o arquivo e envie.');
+  });
+
+  $('data').valueAsDate = new Date();
+  renderTabs();
+  renderLista();
+</script>
+</body>
+</html>
