@@ -94,6 +94,7 @@
     if (b.dataset.aba === "nomes") renderExtras();
     if (b.dataset.aba === "fluxo") renderFluxo();
     if (b.dataset.aba === "desperdicio") renderDesperdicio();
+    if (b.dataset.aba === "pedidos") renderPedidos();
     if (b.dataset.aba === "dashboard") renderDashboard();
     if (b.dataset.aba === "garcons") renderGarcons();
   });
@@ -730,6 +731,13 @@
       desp = await rpc("admin_desperdicio", { p_senha: senha, p_de: de || $("desp-de").value || null, p_ate: ate || $("desp-ate").value || null });
     } catch (e) { box.innerHTML = `<div class="cartao erro-msg">${esc(e.message)}</div>`; return; }
     if (!desp.conectado) { box.innerHTML = AVISO_BANCO; return; }
+    let compDesp = "";
+    try {
+      const n = diasEntre(desp.de, desp.ate), antes = await rpc("admin_desperdicio", { p_senha: senha, p_de: diaMenosLocal(desp.de, n), p_ate: diaMenosLocal(desp.de, 1) });
+      const kgAtual = desp.registros.filter((r) => r.unidade === "kg").reduce((s, r) => s + r.quantidade, 0);
+      const kgAntes = (antes.registros || []).filter((r) => r.unidade === "kg").reduce((s, r) => s + r.quantidade, 0);
+      compDesp = `<p style="margin-top:12px"><b>Comparativo:</b> ${kgFmt(kgAtual)} kg neste período contra ${kgFmt(kgAntes)} kg nos ${n} dia(s) anteriores (${diaBR(diaMenosLocal(desp.de, n))} a ${diaBR(diaMenosLocal(desp.de, 1))}) — ${variacao(kgAtual, kgAntes)}.</p>`;
+    } catch (e) { /* comparativo é opcional */ }
     $("desp-de").value = desp.de;
     $("desp-ate").value = desp.ate;
     const custo = new Map(desp.custos.map((c) => [chaveCusto(c.item, c.unidade), c.custo]));
@@ -770,11 +778,16 @@
         <div class="kpi"><div class="r">Registros sem custo</div><div class="v">${semCusto}</div></div>
       </div>
       ${regs.length ? "" : `<div class="cartao vazio">Nenhuma sobra registrada em ${esc(periodo)}.</div>`}
+      ${regs.length ? `<div class="cartao"><h3>Análise do período</h3>${analiseDesp(regs, valorDe)}${compDesp}</div>` : ""}
+      <div class="cartao"><h3>Fotos de comprovação</h3><p class="muted" id="fotos-info">Carregando…</p>
+        <div class="acoes" style="gap:8px;flex-wrap:wrap"><label class="muted" style="margin:0">Apagar fotos anteriores a <input type="date" id="fotos-antes" style="width:auto;margin:0" /></label>
+        <button type="button" class="botao pequeno secundario" id="btn-fotos-limpar">Apagar fotos antigas</button></div>
+        <p class="muted">Só as fotos são apagadas; os registros de sobra (item, quantidade, data, responsável) ficam para sempre.</p></div>
       ${porDia.size ? `<div class="cartao"><h3>Por dia</h3><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Dia</th><th>Sobras (kg)</th><th>Valor</th><th>Sem custo</th></tr></thead><tbody>
         ${[...porDia.entries()].map(([d, v]) => `<tr><td>${diaBR(d)}</td><td>${kgFmt(v.kg)}</td><td>${brl(v.valor)}</td><td>${v.semCusto || ""}</td></tr>`).join("")}
       </tbody></table></div></div>` : ""}
-      ${regs.length ? `<div class="cartao"><h3>Registros</h3><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Dia</th><th>Turno</th><th>Horário</th><th>Responsável</th><th>Item</th><th>Qtd.</th><th>Custo</th><th>Valor</th><th></th></tr></thead><tbody>
-        ${regs.map((r) => { const v = valorDe(r); const c = custo.get(chaveCusto(r.item, r.unidade)); return `<tr><td>${diaBR(r.dia)}</td><td>${esc(r.turno)}</td><td>${esc(r.horario)}</td><td>${esc(r.responsavel)}</td><td>${esc(r.item)}</td><td>${kgFmt(r.quantidade)} ${esc(r.unidade)}</td><td>${c == null ? '<span class="muted">—</span>' : brl(c) + "/" + esc(r.unidade)}</td><td>${v == null ? '<span class="muted">sem custo</span>' : brl(v)}</td><td><button type="button" class="botao pequeno secundario" data-desp-apagar="${r.id}">Apagar</button></td></tr>`; }).join("")}
+      ${regs.length ? `<div class="cartao"><h3>Registros</h3><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Dia</th><th>Turno</th><th>Horário</th><th>Responsável</th><th>Item</th><th>Qtd.</th><th>Custo</th><th>Valor</th><th>Fotos</th><th>Registrado em</th><th></th></tr></thead><tbody>
+        ${regs.map((r) => { const v = valorDe(r); const c = custo.get(chaveCusto(r.item, r.unidade)); return `<tr><td>${diaBR(r.dia)}</td><td>${esc(r.turno)}</td><td>${esc(r.horario)}</td><td>${esc(r.responsavel)}</td><td>${esc(r.item)}</td><td>${kgFmt(r.quantidade)} ${esc(r.unidade)}</td><td>${c == null ? '<span class="muted">—</span>' : brl(c) + "/" + esc(r.unidade)}</td><td>${v == null ? '<span class="muted">sem custo</span>' : brl(v)}</td><td>${r.foto_material_id || r.foto_balanca_id ? `<button type="button" class="botao pequeno secundario" data-fotos="${r.foto_material_id || ""},${r.foto_balanca_id || ""}" data-legenda="${esc(r.item)} · ${kgFmt(r.quantidade)} ${esc(r.unidade)} · ${diaBR(r.dia)} ${esc(r.horario)} · ${esc(r.responsavel)}">📷 Ver</button>` : '<span class="muted">—</span>'}</td><td>${r.criado_em ? `${diaBR(String(r.criado_em).slice(0, 10))} ${hhmm(r.criado_em)}` : ""}</td><td><button type="button" class="botao pequeno secundario" data-desp-apagar="${r.id}">Apagar</button></td></tr>`; }).join("")}
       </tbody></table></div></div>` : ""}
       <div class="cartao"><h3>Custo por item</h3>
         <p class="muted">Preço de custo por kg (ou por unidade/porção). O valor desperdiçado é a quantidade × o custo. Deixe em branco o que ainda não tiver custo.</p>
@@ -783,6 +796,10 @@
           <td><input type="text" inputmode="decimal" class="desp-custo" data-item="${esc(l.item)}" data-un="${esc(l.unidade)}" value="${c == null ? "" : String(c).replace(".", ",")}" placeholder="0,00" style="width:110px;margin:0" /></td>
           <td>${p ? kgFmt(p.qtd) + " " + esc(l.unidade) : ""}</td><td>${p && custo.has(k) ? brl(p.valor) : ""}</td></tr>`; }).join("")}
         </tbody></table></div></div>`;
+    rpc("admin_fotos_info", { p_senha: senha }).then((f) => {
+      const el = $("fotos-info");
+      if (el && f && f.conectado) el.textContent = f.fotos ? `${f.fotos} foto(s) guardada(s), ocupando ${(f.bytes / 1048576).toFixed(1)} MB no banco (a mais antiga é de ${diaBR(String(f.mais_antiga).slice(0, 10))}).` : "Nenhuma foto guardada ainda.";
+    }).catch(() => {});
   }
   $("desp-de").addEventListener("change", () => renderDesperdicio());
   $("desp-ate").addEventListener("change", () => renderDesperdicio());
@@ -814,6 +831,107 @@
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ "": "Sem dados" }]), "Desperdício");
     XLSX.writeFile(wb, `desperdicio-${desp.de}-a-${desp.ate}.xlsx`);
+  });
+
+  // Utilidades de análise (desperdício e pedidos)
+  const diasEntre = (de, ate) => Math.round((new Date(`${ate}T12:00:00Z`) - new Date(`${de}T12:00:00Z`)) / 864e5) + 1;
+  const variacao = (atual, antes) => (antes > 0 ? `${atual >= antes ? "+" : "−"}${Math.abs(Math.round(((atual - antes) / antes) * 100))}%` : atual > 0 ? "novo" : "—");
+  const tabelaSimples = (titulo, cab, linhas) => `<h4 style="margin:14px 0 6px">${esc(titulo)}</h4><div class="tabela-wrap"><table class="tabela"><thead><tr>${cab.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${linhas.map((l) => `<tr>${l.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+
+  function analiseDesp(regs, valorDe) {
+    const soma = (chave) => { const m = new Map(); for (const r of regs) { const k = chave(r) || "—"; const a = m.get(k) || { n: 0, kg: 0, valor: 0 }; a.n++; if (r.unidade === "kg") a.kg += r.quantidade; a.valor += valorDe(r) || 0; m.set(k, a); } return [...m.entries()].sort((a, b) => b[1].kg - a[1].kg || b[1].n - a[1].n); };
+    const linha = ([k, a]) => [esc(k), String(a.n), kgFmt(a.kg) + " kg", brl(a.valor)];
+    return tabelaSimples("Itens que mais sobram", ["Item", "Registros", "Sobra (kg)", "Valor"], soma((r) => r.item).slice(0, 15).map(linha))
+      + tabelaSimples("Por turno", ["Turno", "Registros", "Sobra (kg)", "Valor"], soma((r) => r.turno).map(linha))
+      + tabelaSimples("Por responsável", ["Responsável", "Registros", "Sobra (kg)", "Valor"], soma((r) => r.responsavel).map(linha));
+  }
+
+  // Ver as fotos de comprovação (material e balança) de um registro
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-fotos]");
+    if (!b) return;
+    const [mat, bal] = b.dataset.fotos.split(",");
+    const caixa = document.createElement("div");
+    caixa.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:9999;overflow:auto;padding:16px;color:#fff";
+    caixa.innerHTML = `<div style="max-width:1000px;margin:0 auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><b>${esc(b.dataset.legenda || "")}</b><button type="button" class="botao pequeno secundario" id="fotos-fechar">Fechar</button></div><div id="fotos-corpo" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px">Carregando fotos…</div></div>`;
+    document.body.appendChild(caixa);
+    caixa.addEventListener("click", (e) => { if (e.target === caixa || e.target.id === "fotos-fechar") caixa.remove(); });
+    const corpo = caixa.querySelector("#fotos-corpo");
+    corpo.textContent = "";
+    for (const [rotulo, id] of [["Material", mat], ["Balança", bal]]) {
+      const bloco = document.createElement("div");
+      bloco.innerHTML = `<div style="margin-bottom:6px">${rotulo}</div>`;
+      corpo.appendChild(bloco);
+      if (!id) { bloco.insertAdjacentHTML("beforeend", '<span class="muted">sem foto</span>'); continue; }
+      try { const f = await rpc("admin_foto", { p_senha: senha, p_id: Number(id) }); const img = new Image(); img.src = `data:${f.mime};base64,${f.base64}`; img.style.cssText = "width:100%;border-radius:8px"; bloco.appendChild(img); }
+      catch (e) { bloco.insertAdjacentHTML("beforeend", `<span class="muted">${esc(e.message)}</span>`); }
+    }
+  });
+  document.addEventListener("click", async (ev) => {
+    if (!ev.target.closest("#btn-fotos-limpar")) return;
+    const antes = $("fotos-antes").value;
+    if (!antes) return toast("Escolha a data limite.", true);
+    if (!confirm(`Apagar todas as fotos anteriores a ${diaBR(antes)}? Os registros de sobra continuam.`)) return;
+    try { const r = await rpc("admin_fotos_limpar", { p_senha: senha, p_antes_de: antes }); toast(`${r.apagadas} foto(s) apagada(s)`); renderDesperdicio(); }
+    catch (e) { toast(e.message, true); }
+  });
+
+  // ---------- Pedidos de material (histórico, ranking e comparativo) ----------
+  let ped = null;
+  async function renderPedidos(de, ate) {
+    const box = $("ped-conteudo");
+    let antes = null;
+    try {
+      ped = await rpc("admin_pedidos_material", { p_senha: senha, p_de: de || $("ped-de").value || null, p_ate: ate || $("ped-ate").value || null });
+      if (ped.conectado) { const n = diasEntre(ped.de, ped.ate); antes = await rpc("admin_pedidos_material", { p_senha: senha, p_de: diaMenosLocal(ped.de, n), p_ate: diaMenosLocal(ped.de, 1) }).catch(() => null); }
+    } catch (e) { box.innerHTML = `<div class="cartao erro-msg">${esc(e.message)}</div>`; return; }
+    if (!ped.conectado) { box.innerHTML = AVISO_BANCO; return; }
+    $("ped-de").value = ped.de; $("ped-ate").value = ped.ate;
+    const lista = ped.pedidos, listaAntes = antes ? antes.pedidos : [];
+    const periodo = ped.de === ped.ate ? diaBR(ped.de) : `${diaBR(ped.de)} a ${diaBR(ped.ate)}`;
+    const linhasItens = lista.reduce((s, p) => s + p.itens.length, 0);
+    const porSetor = new Map();
+    for (const p of lista) { const a = porSetor.get(p.setor) || { pedidos: 0, itens: 0 }; a.pedidos++; a.itens += p.itens.length; porSetor.set(p.setor, a); }
+    const setorAntes = new Map();
+    for (const p of listaAntes) setorAntes.set(p.setor, (setorAntes.get(p.setor) || 0) + 1);
+    const porItem = new Map(), itemAntes = new Map();
+    const chaveI = (i) => `${i.item}|${i.unidade}`;
+    for (const p of lista) for (const i of p.itens) { const a = porItem.get(chaveI(i)) || { item: i.item, un: i.unidade, qtd: 0, vezes: 0, setores: new Set() }; a.qtd += i.quantidade; a.vezes++; a.setores.add(p.setor); porItem.set(chaveI(i), a); }
+    for (const p of listaAntes) for (const i of p.itens) itemAntes.set(chaveI(i), (itemAntes.get(chaveI(i)) || 0) + i.quantidade);
+    const ranking = [...porItem.entries()].sort((a, b) => b[1].vezes - a[1].vezes || b[1].qtd - a[1].qtd);
+    box.innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="r">Pedidos · ${esc(periodo)}</div><div class="v">${lista.length}</div></div>
+        <div class="kpi"><div class="r">vs. período anterior</div><div class="v">${variacao(lista.length, listaAntes.length)}</div></div>
+        <div class="kpi"><div class="r">Itens pedidos (linhas)</div><div class="v">${linhasItens}</div></div>
+      </div>
+      ${lista.length ? "" : `<div class="cartao vazio">Nenhum pedido de material em ${esc(periodo)}.</div>`}
+      ${porSetor.size ? `<div class="cartao"><h3>Por setor</h3>${tabelaSimples("", ["Setor", "Pedidos", "Itens", "Pedidos no período anterior", "Variação"], [...porSetor.entries()].sort((a, b) => b[1].pedidos - a[1].pedidos).map(([s, a]) => [esc(s), String(a.pedidos), String(a.itens), String(setorAntes.get(s) || 0), variacao(a.pedidos, setorAntes.get(s) || 0)]))}</div>` : ""}
+      ${ranking.length ? `<div class="cartao"><h3>Itens mais pedidos</h3>${tabelaSimples("", ["Item", "Unid.", "Quantidade total", "Pedidos com o item", "Setores", "Qtd. no período anterior", "Variação"], ranking.slice(0, 40).map(([k, a]) => [esc(a.item), esc(a.un), kgFmt(a.qtd), String(a.vezes), esc([...a.setores].join(", ")), kgFmt(itemAntes.get(k) || 0), variacao(a.qtd, itemAntes.get(k) || 0)]))}</div>` : ""}
+      ${lista.length ? `<div class="cartao"><h3>Pedidos recebidos</h3>${lista.map((p) => `<details style="margin:6px 0"><summary><b>${diaBR(p.dia)}</b> ${hhmm(p.criado_em)} · ${esc(p.setor)} · ${esc(p.responsavel)} · ${p.itens.length} item(ns)</summary>
+        <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Categoria</th><th>Item</th><th>Qtd.</th><th>Obs.</th></tr></thead><tbody>${p.itens.map((i) => `<tr><td>${esc(i.categoria)}</td><td>${esc(i.item)}</td><td>${kgFmt(i.quantidade)} ${esc(i.unidade)}</td><td>${esc(i.observacao)}</td></tr>`).join("")}</tbody></table></div>
+        <button type="button" class="botao pequeno secundario" data-ped-apagar="${p.id}">Apagar pedido</button></details>`).join("")}</div>` : ""}`;
+  }
+  $("ped-de").addEventListener("change", () => renderPedidos());
+  $("ped-ate").addEventListener("change", () => renderPedidos());
+  $("btn-ped-7").addEventListener("click", () => { const ate = (ped && ped.hoje) || $("ped-ate").value; if (ate) renderPedidos(diaMenosLocal(ate, 6), (ped && ped.hoje) || ate); else renderPedidos(); });
+  $("btn-ped-30").addEventListener("click", () => { $("ped-de").value = ""; $("ped-ate").value = ""; renderPedidos(); });
+  $("ped-conteudo").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-ped-apagar]");
+    if (!b || !confirm("Apagar este pedido do histórico?")) return;
+    try { await rpc("admin_pedido_material_apagar", { p_senha: senha, p_id: Number(b.dataset.pedApagar) }); toast("Pedido apagado"); renderPedidos(); }
+    catch (e) { toast(e.message, true); }
+  });
+  $("btn-ped-xlsx").addEventListener("click", () => {
+    if (!ped || !ped.conectado) return toast("Nada para exportar", true);
+    if (!window.XLSX) return toast("Não foi possível carregar o gerador de Excel.", true);
+    const linhas = ped.pedidos.flatMap((p) => p.itens.map((i) => ({ Data: diaBR(p.dia), Hora: hhmm(p.criado_em), Setor: p.setor, Responsável: p.responsavel, Categoria: i.categoria, Item: i.item, Unidade: i.unidade, Quantidade: i.quantidade, Observação: i.observacao })));
+    const res = new Map();
+    for (const l of linhas) { const k = `${l.Item}|${l.Unidade}`; const a = res.get(k) || { Item: l.Item, Unidade: l.Unidade, "Quantidade total": 0, Pedidos: 0 }; a["Quantidade total"] += l.Quantidade; a.Pedidos++; res.set(k, a); }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ "": "Sem dados" }]), "Pedidos");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...res.values()].sort((a, b) => b.Pedidos - a.Pedidos)), "Resumo por item");
+    XLSX.writeFile(wb, `pedidos-material-${ped.de}-a-${ped.ate}.xlsx`);
   });
 
   // ---------- Dashboard (só admin) ----------

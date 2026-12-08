@@ -44,7 +44,11 @@ async function migrar() {
   const [{ pronto }] = await sql`select exists (select 1 from information_schema.columns
       where table_schema = current_schema() and table_name = 'ep_lancamento' and column_name = 'parte')
     and exists (select 1 from information_schema.tables
-      where table_schema = current_schema() and table_name = 'ep_desperdicio_custo') as pronto`;
+      where table_schema = current_schema() and table_name = 'ep_desperdicio_custo')
+    and exists (select 1 from information_schema.columns
+      where table_schema = current_schema() and table_name = 'ep_desperdicio' and column_name = 'foto_balanca_id')
+    and exists (select 1 from information_schema.tables
+      where table_schema = current_schema() and table_name = 'ep_pedido_material_item') as pronto`;
   if (!pronto) await sql.begin(async (t) => {
     await t`select pg_advisory_xact_lock(724501)`;
     await t.unsafe(`
@@ -110,6 +114,39 @@ async function migrar() {
       atualizado_em timestamptz not null default now(),
       primary key (item, unidade)
     );
+    -- Fotos de comprovação (JPEG já reduzido no celular, ~60-120 KB cada). Só o painel as lê.
+    create table if not exists ep_foto (
+      id bigserial primary key,
+      mime text not null default 'image/jpeg',
+      bytes int not null,
+      dados bytea not null,
+      criado_em timestamptz not null default now()
+    );
+    alter table ep_desperdicio add column if not exists foto_material_id bigint;
+    alter table ep_desperdicio add column if not exists foto_balanca_id bigint;
+    alter table ep_desperdicio add column if not exists origem text not null default 'sistema';
+    create index if not exists ep_desperdicio_criado on ep_desperdicio (criado_em);
+    -- Pedidos de materiais por setor (cabeçalho + itens), para histórico e comparativos.
+    create table if not exists ep_pedido_material (
+      id bigserial primary key,
+      dia date not null,
+      setor text not null,
+      responsavel text not null,
+      total_itens int not null,
+      criado_em timestamptz not null default now()
+    );
+    create index if not exists ep_pedido_material_dia on ep_pedido_material (dia);
+    create table if not exists ep_pedido_material_item (
+      id bigserial primary key,
+      pedido_id bigint not null references ep_pedido_material(id) on delete cascade,
+      categoria text not null default '',
+      item text not null,
+      unidade text not null default '',
+      quantidade numeric(12,3) not null,
+      observacao text not null default ''
+    );
+    create index if not exists ep_pedido_material_item_pedido on ep_pedido_material_item (pedido_id);
+    create index if not exists ep_pedido_material_item_item on ep_pedido_material_item (item);
   `);
   });
   // Equipe inicial (nomes e PINs ficam só no arquivo privado da Vercel, fora do GitHub).
@@ -286,6 +323,28 @@ const papelValido = (p) => (PAPEIS.includes(p) ? p : "garcom");
 const listaEquipe = (s) => s`select id, nome, papel, ativo, criado_em from ep_garcom order by ativo desc, papel, nome`;
 
 // ---------- Funções expostas pela API ----------
+
+// Foto enviada pelo celular: data URL JPEG (já reduzida). Valida tipo e tamanho e grava em ep_foto.
+const MAX_FOTO_BYTES = 450 * 1024;
+async function guardarFoto(s, dataUrl, falha, rotulo) {
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
+  if (!m) falha(`Foto inválida (${rotulo}). Tire a foto de novo.`);
+  const buf = Buffer.from(m[1], "base64");
+  if (buf.length < 500 || buf[0] !== 0xff || buf[1] !== 0xd8) falha(`Foto inválida (${rotulo}). Tire a foto de novo.`);
+  if (buf.length > MAX_FOTO_BYTES) falha(`Foto muito grande (${rotulo}). Tire de novo.`);
+  const [{ id }] = await s`insert into ep_foto (bytes, dados) values (${buf.length}, ${buf}) returning id`;
+  return Number(id);
+}
+// Apaga as fotos que ficaram sem registro (depois de apagar sobras).
+const limparFotosSoltas = (s, ids) => {
+  const lista = ids.filter(Boolean).map(Number);
+  return lista.length ? s`delete from ep_foto where id = any(${lista})` : null;
+};
+// Limite simples contra abuso das páginas abertas (sem login): por hora, no total.
+const LIMITE_PEDIDOS_HORA = 60, LIMITE_SOBRAS_HORA = 300;
+const texto = (v, max) => String(v ?? "").trim().slice(0, max);
+const numero = (v) => Math.round(Number(String(v ?? "").replace(",", ".")) * 1000) / 1000;
+
 export function funcoesGarcom({ falha, checarSenha }) {
   return {
     // Nomes para a tela de login (só nomes; o PIN é conferido no servidor).
@@ -520,10 +579,11 @@ export function funcoesGarcom({ falha, checarSenha }) {
     async garcom_desperdicio_apagar({ p_token, p_id }) {
       const { s, u } = await usuarioDoToken(p_token, falha);
       const [{ hoje }] = await hojeSql(s);
-      const [r] = await s`select id, garcom_id, dia::text as dia from ep_desperdicio where id = ${Number(p_id) || 0}`;
+      const [r] = await s`select id, garcom_id, dia::text as dia, foto_material_id, foto_balanca_id from ep_desperdicio where id = ${Number(p_id) || 0}`;
       if (!r) falha("Registro não encontrado.");
       if (u.papel !== "admin" && (r.garcom_id !== u.id || r.dia !== hoje)) falha("Só dá para apagar o seu próprio registro de hoje. Peça ao gerente.");
       await s`delete from ep_desperdicio where id = ${r.id}`;
+      await limparFotosSoltas(s, [r.foto_material_id, r.foto_balanca_id]);
       return { ok: true };
     },
 
@@ -537,7 +597,7 @@ export function funcoesGarcom({ falha, checarSenha }) {
       if (de > ate) [de, ate] = [ate, de];
       const [registros, custos] = await Promise.all([
         s`select d.id, d.dia::text as dia, d.turno, d.horario, d.responsavel, d.item, d.quantidade::float as quantidade, d.unidade,
-            c.custo::float as custo
+            d.origem, d.criado_em, d.foto_material_id, d.foto_balanca_id, c.custo::float as custo
           from ep_desperdicio d left join ep_desperdicio_custo c on c.item = d.item and c.unidade = d.unidade
           where d.dia between ${de}::date and ${ate}::date order by d.dia desc, d.criado_em`,
         s`select item, unidade, custo::float as custo from ep_desperdicio_custo order by item`,
@@ -548,7 +608,8 @@ export function funcoesGarcom({ falha, checarSenha }) {
     async admin_desperdicio_apagar({ p_senha, p_id }) {
       await checarSenha(p_senha);
       const s = await db(falha);
-      await s`delete from ep_desperdicio where id = ${Number(p_id) || 0}`;
+      const apagadas = await s`delete from ep_desperdicio where id = ${Number(p_id) || 0} returning foto_material_id, foto_balanca_id`;
+      await limparFotosSoltas(s, apagadas.flatMap((r) => [r.foto_material_id, r.foto_balanca_id]));
       return { ok: true };
     },
 
@@ -568,6 +629,124 @@ export function funcoesGarcom({ falha, checarSenha }) {
       await s`insert into ep_desperdicio_custo (item, unidade, custo) values (${item}, ${unidade}, ${custo})
         on conflict (item, unidade) do update set custo = excluded.custo, atualizado_em = now()`;
       return { ok: true };
+    },
+    // ---------- Páginas abertas do celular (sem login): gravam no banco e o painel mostra ----------
+    // Pedido de materiais de um setor (a página também gera o PDF e manda pelo WhatsApp).
+    async publico_pedido_registrar({ p_setor, p_dia, p_responsavel, p_itens }) {
+      const s = await db(falha);
+      const [{ hoje }] = await hojeSql(s);
+      const setor = texto(p_setor, 60), responsavel = texto(p_responsavel, 80);
+      if (!setor) falha("Setor inválido.");
+      if (!responsavel) falha("Informe o responsável.");
+      const dia = ehDia(p_dia) ? p_dia : hoje;
+      const itens = (Array.isArray(p_itens) ? p_itens : []).slice(0, 400).map((i) => ({
+        categoria: texto(i?.categoria ?? i?.cat, 80), item: texto(i?.item ?? i?.nome, 120), unidade: texto(i?.unidade ?? i?.un, 20),
+        quantidade: numero(i?.quantidade ?? i?.qtd), observacao: texto(i?.observacao ?? i?.obs, 200),
+      })).filter((i) => i.item);
+      if (!itens.length) falha("Pedido sem itens.");
+      for (const i of itens) if (!isFinite(i.quantidade) || i.quantidade <= 0 || i.quantidade > 99999) falha(`Quantidade inválida em "${i.item}".`);
+      const [{ n }] = await s`select count(*)::int as n from ep_pedido_material where criado_em > now() - interval '1 hour'`;
+      if (n >= LIMITE_PEDIDOS_HORA) falha("Muitos pedidos em pouco tempo. Tente de novo em alguns minutos.");
+      const id = await s.begin(async (t) => {
+        const [{ id }] = await t`insert into ep_pedido_material (dia, setor, responsavel, total_itens) values (${dia}, ${setor}, ${responsavel}, ${itens.length}) returning id`;
+        await t`insert into ep_pedido_material_item ${t(itens.map((i) => ({ ...i, pedido_id: id })), "pedido_id", "categoria", "item", "unidade", "quantidade", "observacao")}`;
+        return Number(id);
+      });
+      return { ok: true, id };
+    },
+
+    // Sobras do turno com as fotos do material e da balança de cada item.
+    async publico_desperdicio_registrar({ p_dia, p_turno, p_horario, p_responsavel, p_itens }) {
+      const s = await db(falha);
+      const [{ hoje }] = await hojeSql(s);
+      const dia = ehDia(p_dia) ? p_dia : hoje;
+      if (dia > hoje) falha("A data não pode ser no futuro.");
+      if (dia < diaMenos(hoje, DIAS_PARA_TRAS)) falha(`Só dá para lançar sobras dos últimos ${DIAS_PARA_TRAS} dias. Fale com o gerente.`);
+      if (!TURNOS.includes(p_turno)) falha("Escolha o turno.");
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(p_horario || ""))) falha("Informe o horário (HH:MM).");
+      const responsavel = texto(p_responsavel, 80);
+      if (!responsavel) falha("Informe o responsável.");
+      const itens = Array.isArray(p_itens) ? p_itens : [];
+      if (!itens.length) falha("Informe pelo menos um item com a quantidade.");
+      if (itens.length > 20) falha("Muitos itens de uma vez. Envie em duas partes.");
+      const [{ n }] = await s`select count(*)::int as n from ep_desperdicio where origem = 'pagina' and criado_em > now() - interval '1 hour'`;
+      if (n + itens.length > LIMITE_SOBRAS_HORA) falha("Muitos registros em pouco tempo. Tente de novo em alguns minutos.");
+      const linhas = itens.map((i) => {
+        const item = texto(i?.item, 120), quantidade = numero(i?.quantidade);
+        if (!item) falha("Há um item sem nome.");
+        if (!isFinite(quantidade) || quantidade <= 0 || quantidade > 999) falha(`Quantidade inválida em "${item}".`);
+        return { item, quantidade, unidade: UNIDADES_DESPERDICIO.includes(i?.unidade) ? i.unidade : "kg", fm: i?.foto_material, fb: i?.foto_balanca };
+      });
+      await s.begin(async (t) => {
+        for (const l of linhas) {
+          const material = l.fm ? await guardarFoto(t, l.fm, falha, `material de "${l.item}"`) : null;
+          const balanca = l.fb ? await guardarFoto(t, l.fb, falha, `balança de "${l.item}"`) : null;
+          await t`insert into ep_desperdicio (dia, turno, horario, responsavel, item, quantidade, unidade, origem, foto_material_id, foto_balanca_id)
+            values (${dia}, ${p_turno}, ${p_horario}, ${responsavel}, ${l.item}, ${l.quantidade}, ${l.unidade}, 'pagina', ${material}, ${balanca})`;
+        }
+      });
+      return { ok: true, registrados: linhas.length };
+    },
+
+    // Painel: pedidos de materiais do período (padrão: últimos 30 dias), com os itens de cada um.
+    async admin_pedidos_material({ p_senha, p_de, p_ate }) {
+      await checarSenha(p_senha);
+      if (!bancoConectado()) return { conectado: false };
+      const s = await db(falha);
+      const [{ hoje }] = await hojeSql(s);
+      let ate = ehDia(p_ate) ? p_ate : hoje, de = ehDia(p_de) ? p_de : diaMenos(ate, 29);
+      if (de > ate) [de, ate] = [ate, de];
+      const [pedidos, itens] = await Promise.all([
+        s`select id, dia::text as dia, setor, responsavel, total_itens, criado_em from ep_pedido_material
+          where dia between ${de}::date and ${ate}::date order by dia desc, criado_em desc`,
+        s`select i.pedido_id, i.categoria, i.item, i.unidade, i.quantidade::float as quantidade, i.observacao
+          from ep_pedido_material_item i join ep_pedido_material p on p.id = i.pedido_id
+          where p.dia between ${de}::date and ${ate}::date order by i.id`,
+      ]);
+      const porPedido = new Map();
+      for (const i of itens) { const l = porPedido.get(Number(i.pedido_id)) || []; l.push(i); porPedido.set(Number(i.pedido_id), l); }
+      return { conectado: true, hoje, de, ate, pedidos: pedidos.map((p) => ({ ...p, id: Number(p.id), itens: porPedido.get(Number(p.id)) || [] })) };
+    },
+
+    async admin_pedido_material_apagar({ p_senha, p_id }) {
+      await checarSenha(p_senha);
+      const s = await db(falha);
+      await s`delete from ep_pedido_material where id = ${Number(p_id) || 0}`;
+      return { ok: true };
+    },
+
+    // Foto de comprovação (só o painel vê): devolve o JPEG em base64.
+    async admin_foto({ p_senha, p_id }) {
+      await checarSenha(p_senha);
+      const s = await db(falha);
+      const [f] = await s`select mime, dados from ep_foto where id = ${Number(p_id) || 0}`;
+      if (!f) falha("Foto não encontrada (pode ter sido apagada).");
+      return { mime: f.mime, base64: Buffer.from(f.dados).toString("base64") };
+    },
+
+    // Espaço usado pelas fotos e limpeza das antigas (os registros de sobra ficam; só a foto some).
+    async admin_fotos_info({ p_senha }) {
+      await checarSenha(p_senha);
+      if (!bancoConectado()) return { conectado: false };
+      const s = await db(falha);
+      const [r] = await s`select count(*)::int as fotos, coalesce(sum(bytes), 0)::float as bytes, min(criado_em) as mais_antiga from ep_foto`;
+      return { conectado: true, ...r };
+    },
+
+    async admin_fotos_limpar({ p_senha, p_antes_de }) {
+      await checarSenha(p_senha);
+      if (!ehDia(p_antes_de)) falha("Informe a data limite.");
+      const s = await db(falha);
+      const apagadas = await s.begin(async (t) => {
+        const velhas = await t`select id from ep_foto where criado_em < ${p_antes_de}::date`;
+        const ids = velhas.map((f) => Number(f.id));
+        if (!ids.length) return 0;
+        await t`update ep_desperdicio set foto_material_id = null where foto_material_id = any(${ids})`;
+        await t`update ep_desperdicio set foto_balanca_id = null where foto_balanca_id = any(${ids})`;
+        await t`delete from ep_foto where id = any(${ids})`;
+        return ids.length;
+      });
+      return { ok: true, apagadas };
     },
   };
 }

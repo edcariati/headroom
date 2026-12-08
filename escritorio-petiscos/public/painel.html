@@ -41,6 +41,7 @@
         <button data-aba="compras">Compras</button>
         <button data-aba="fluxo">Fluxo do dia</button>
         <button data-aba="desperdicio">Desperdício</button>
+        <button data-aba="pedidos">Pedidos de material</button>
         <button data-aba="garcons">Equipe</button>
         <button data-degustacao data-aba="link">Link para enviar</button>
         <a href="/garcom" target="_blank" rel="noopener" class="aba-link" style="margin-left:auto">🧾 Mesas dos garçons</a>
@@ -214,6 +215,24 @@
           <p class="muted">Sobras registradas pela equipe ao fim de cada turno, na página <a href="/desperdicio" target="_blank" rel="noopener">/desperdicio</a>. Informe o custo por kg (ou por unidade/porção) de cada item para calcular o valor real desperdiçado.</p>
         </div>
         <div id="desp-conteudo"><p class="carregando">Carregando…</p></div>
+      </section>
+
+      <!-- Pedidos de material -->
+      <section data-painel="pedidos" class="escondido">
+        <div class="cartao">
+          <div class="acoes" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <h2 style="margin:0">Pedidos de material</h2>
+            <div class="acoes" style="gap:8px;flex-wrap:wrap">
+              <label class="muted" style="margin:0">De <input type="date" id="ped-de" style="width:auto;margin:0" /></label>
+              <label class="muted" style="margin:0">até <input type="date" id="ped-ate" style="width:auto;margin:0" /></label>
+              <button class="botao pequeno secundario" type="button" id="btn-ped-7">7 dias</button>
+              <button class="botao pequeno secundario" type="button" id="btn-ped-30">30 dias</button>
+              <button class="botao pequeno secundario" type="button" id="btn-ped-xlsx">⬇ Excel</button>
+            </div>
+          </div>
+          <p class="muted">Todo pedido enviado pela página <a href="/pedido-materiais" target="_blank" rel="noopener">/pedido-materiais</a> fica guardado aqui, com setor, responsável, data e hora. O comparativo mostra o período anterior de mesma duração.</p>
+        </div>
+        <div id="ped-conteudo"><p class="carregando">Carregando…</p></div>
       </section>
 
       <!-- Garçons -->

@@ -42,7 +42,7 @@
 </head>
 <body class="painel-bg">
 <main class="pm">
-  <a class="voltar" href="/">← Voltar ao início</a>
+  <a class="voltar" href="/sistema">← Voltar ao sistema</a>
   <h1>Pedido de materiais</h1>
   <p class="sub">Escolha o setor, marque os itens e informe a quantidade. Ao final, o PDF do pedido é gerado para enviar ao WhatsApp do restaurante.</p>
 
@@ -252,6 +252,16 @@
     return msg + '\n(PDF do pedido em anexo)';
   }
 
+  // Guarda o pedido no banco do sistema (o painel do administrativo lê daqui).
+  async function salvarPedido(setor, itens, data, responsavel) {
+    try {
+      const r = await fetch((window.API_BASE || '') + '/api/rpc?fn=publico_pedido_registrar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_setor: setor, p_dia: data || null, p_responsavel: responsavel, p_itens: itens.map((i) => ({ categoria: i.cat, item: i.nome, unidade: i.un, quantidade: i.qtd, observacao: i.obs })) }) });
+      if (!r.ok) { let m = ''; try { m = (await r.json()).message; } catch (e) { /* sem corpo */ } throw new Error(m || 'Erro ' + r.status); }
+      return '✔ Pedido guardado no sistema do restaurante.';
+    } catch (e) { return `⚠ O pedido NÃO foi guardado no sistema (${e.message}). O PDF e o WhatsApp funcionam normalmente.`; }
+  }
+
   $('enviar').addEventListener('click', async () => {
     limparAviso();
     const responsavel = $('responsavel').value.trim();
@@ -260,6 +270,7 @@
     if (!itens.length) { mostrarAviso(`Marque pelo menos um item em ${setorAtual}.`); return; }
     if (!responsavel) { mostrarAviso('Informe o nome do responsável antes de enviar.'); return; }
 
+    const salvo = await salvarPedido(setorAtual, itens, data, responsavel);
     const doc = montarPdf(setorAtual, itens, data, responsavel);
     const nomeArquivo = `pedido-${setorAtual.replace(/\s+/g, '-').toLowerCase()}-${data || 'sem-data'}.pdf`;
     const texto = textoResumo(setorAtual, itens, data, responsavel);
@@ -270,9 +281,10 @@
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
       try {
         await navigator.share({ files: [arquivo], title: 'Pedido de materiais', text: texto });
+        mostrarAviso(salvo);
         return;
       } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e && e.name === 'AbortError') { mostrarAviso(salvo); return; }
       }
     }
     // alternativa: baixa o PDF e abre o WhatsApp do restaurante com o resumo
@@ -280,7 +292,7 @@
     setTimeout(() => {
       window.open(`https://wa.me/${WHATSAPP_RESTAURANTE}?text=${encodeURIComponent(texto)}`, '_blank');
     }, 600);
-    mostrarAviso('O PDF foi baixado. No WhatsApp que abriu, anexe o arquivo e envie.');
+    mostrarAviso('O PDF foi baixado. No WhatsApp que abriu, anexe o arquivo e envie. ' + salvo);
   });
 
   $('data').valueAsDate = new Date();
