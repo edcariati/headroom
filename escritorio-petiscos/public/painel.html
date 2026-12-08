@@ -40,6 +40,7 @@
         <button data-aba="cozinha">Cozinha</button>
         <button data-aba="compras">Compras</button>
         <button data-aba="fluxo">Fluxo do dia</button>
+        <button data-aba="desperdicio">Desperdício</button>
         <button data-aba="garcons">Equipe</button>
         <button data-degustacao data-aba="link">Link para enviar</button>
         <a href="/garcom" target="_blank" rel="noopener" class="aba-link" style="margin-left:auto">🧾 Mesas dos garçons</a>
@@ -197,6 +198,24 @@
         <div id="fluxo-conteudo"><p class="carregando">Carregando…</p></div>
       </section>
 
+      <!-- Desperdício -->
+      <section data-painel="desperdicio" class="escondido">
+        <div class="cartao">
+          <div class="acoes" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <h2 style="margin:0">Desperdício</h2>
+            <div class="acoes" style="gap:8px;flex-wrap:wrap">
+              <label class="muted" style="margin:0">De <input type="date" id="desp-de" style="width:auto;margin:0" /></label>
+              <label class="muted" style="margin:0">até <input type="date" id="desp-ate" style="width:auto;margin:0" /></label>
+              <button class="botao pequeno secundario" type="button" id="btn-desp-hoje">Hoje</button>
+              <button class="botao pequeno secundario" type="button" id="btn-desp-7">7 dias</button>
+              <button class="botao pequeno secundario" type="button" id="btn-desp-xlsx">⬇ Excel</button>
+            </div>
+          </div>
+          <p class="muted">Sobras registradas pela equipe ao fim de cada turno, na página <a href="/desperdicio" target="_blank" rel="noopener">/desperdicio</a>. Informe o custo por kg (ou por unidade/porção) de cada item para calcular o valor real desperdiçado.</p>
+        </div>
+        <div id="desp-conteudo"><p class="carregando">Carregando…</p></div>
+      </section>
+
       <!-- Garçons -->
       <section data-painel="garcons" class="escondido">
         <div class="cartao">
@@ -275,6 +294,8 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="config.js"></script>
   <script src="api.js"></script>
+  <script src="cardapio-dados.js"></script>
+  <script src="desperdicio-itens.js"></script>
   <script src="painel.js"></script>
 </body>
 </html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Desperdício · Escritório Petiscos &amp; Cia</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#120b07" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚖️</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Oswald:wght@500;600&family=Roboto+Slab:wght@400;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    .desp-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .desp-campos label { display: block; font-weight: 700; }
+    .desp-campos input { display: block; width: 100%; margin-top: 4px; padding: 12px; font-size: 17px; border-radius: 12px; border: 2px solid #ead9c2; background: #fff; }
+    .desp-turnos { display: flex; gap: 8px; flex-wrap: wrap; }
+    .desp-turnos button { flex: 1; min-width: 90px; padding: 12px; border-radius: 10px; border: 1px solid #5a4032; background: #2a1b15; color: #f4ead8; font-size: 16px; cursor: pointer; }
+    .desp-turnos button.ativo { background: #e06e28; border-color: #e06e28; color: #120b07; font-weight: 700; }
+    .desp-linha { display: grid; grid-template-columns: 2fr 1fr 1fr 44px; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .desp-linha select, .desp-linha input { margin: 0; }
+    .desp-linha .outro { grid-column: 1 / -1; }
+    .desp-remover { height: 42px; border: 0; border-radius: 8px; background: #3a2820; color: #f4ead8; font-size: 18px; cursor: pointer; }
+    .desp-enviar { width: 100%; margin-top: 16px; padding: 18px; border: 0; border-radius: 14px; background: #25d366; color: #fff; font-size: 19px; font-weight: 800; cursor: pointer; box-shadow: 0 6px 18px rgba(37, 211, 102, .35); }
+    .desp-enviar:disabled { opacity: .6; }
+    .desp-reg { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 8px 0; border-bottom: 1px solid #3a2820; }
+    .desp-reg small { color: #b9a58f; }
+    @media (max-width: 560px) {
+      .desp-campos { grid-template-columns: 1fr; }
+      .desp-linha { grid-template-columns: 1fr 1fr 44px; }
+      .desp-linha .item { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body class="painel-bg garcom caixa">
+  <main class="pagina larga garcom-pagina">
+    <header class="garcom-topo">
+      <div>
+        <div class="garcom-marca">ESCRITÓRIO <span>Petiscos &amp; Cia</span></div>
+        <h1>Controle de desperdício</h1>
+        <div class="garcom-quem escondido" id="quem">👤 <b id="quem-nome"></b> · <button type="button" class="link" id="btn-sair">Sair</button></div>
+      </div>
+    </header>
+
+    <!-- Login -->
+    <section id="tela-login" class="escondido">
+      <div class="cartao login-garcom">
+        <h2>Quem está registrando?</h2>
+        <div class="garcons-lista" id="usuarios-lista"><p class="carregando">Carregando…</p></div>
+        <div id="pin-area" class="escondido">
+          <p class="muted">Senha de <b id="pin-nome"></b></p>
+          <div class="pin-pontos" id="pin-pontos"></div>
+          <div class="pin-teclado" id="pin-teclado"></div>
+          <div class="erro-msg" id="erro-login"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Registro das sobras -->
+    <section id="tela-registro" class="escondido">
+      <div class="cartao">
+        <h2 style="margin-top:0">Sobras do turno</h2>
+        <p class="muted">Ao final de cada turno, pese tudo o que foi produzido e não foi vendido (arroz, feijão, misturas, prato do dia) e registre aqui.</p>
+        <div class="desp-campos">
+          <label>Data<input type="date" id="desp-dia" /></label>
+          <label>Horário<input type="time" id="desp-horario" /></label>
+        </div>
+        <label style="display:block;margin-top:10px">Turno</label>
+        <div class="desp-turnos" id="desp-turnos"></div>
+        <label style="display:block;margin-top:14px">Itens e quantidades</label>
+        <div id="desp-itens"></div>
+        <button type="button" class="botao secundario" id="desp-adicionar">+ Adicionar item</button>
+        <button type="button" class="desp-enviar" id="desp-enviar">⚖️ Registrar sobras</button>
+      </div>
+
+      <div class="cartao">
+        <div class="acoes" style="justify-content:space-between"><h3 style="margin:0">Registrado em <span id="desp-dia-titulo"></span></h3><b id="desp-total"></b></div>
+        <div id="desp-lista"><p class="carregando">Carregando…</p></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="api.js"></script>
+  <script src="cardapio-dados.js"></script>
+  <script src="desperdicio-itens.js"></script>
+  <script src="desperdicio.js"></script>
+</body>
+</html>

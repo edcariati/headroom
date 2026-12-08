@@ -93,6 +93,7 @@
     if (b.dataset.aba === "compras") renderCompras();
     if (b.dataset.aba === "nomes") renderExtras();
     if (b.dataset.aba === "fluxo") renderFluxo();
+    if (b.dataset.aba === "desperdicio") renderDesperdicio();
     if (b.dataset.aba === "dashboard") renderDashboard();
     if (b.dataset.aba === "garcons") renderGarcons();
   });
@@ -715,6 +716,104 @@
     aba(fluxo.atendimentos.flatMap((a) => a.itens.map((i) => ({ Mesa: a.mesa, Abertura: hhmm(a.aberto_em), Item: i.nome, Qtd: i.qtd, Preço: i.preco, Valor: Math.round(i.qtd * i.preco * 100) / 100, "Lançado por": Object.entries(i.por).map(([n, q]) => `${n} ${q}`).join(", ") }))), "Itens");
     aba(fluxo.lancamentos.map((l) => ({ Hora: hhmm(l.em), Mesa: l.mesa, Garçom: l.garcom, Item: l.nome, Qtd: l.qtd, Preço: l.preco })), "Lançamentos");
     XLSX.writeFile(wb, `fluxo-${fluxo.dia}.xlsx`);
+  });
+
+  // ---------- Desperdício (sobras por turno, com custo e valor) ----------
+  let desp = null;
+  const chaveCusto = (item, un) => `${item}|${un}`;
+  const kgFmt = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+  function diaMenosLocal(dia, n) { const d = new Date(`${dia}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); }
+
+  async function renderDesperdicio(de, ate) {
+    const box = $("desp-conteudo");
+    try {
+      desp = await rpc("admin_desperdicio", { p_senha: senha, p_de: de || $("desp-de").value || null, p_ate: ate || $("desp-ate").value || null });
+    } catch (e) { box.innerHTML = `<div class="cartao erro-msg">${esc(e.message)}</div>`; return; }
+    if (!desp.conectado) { box.innerHTML = AVISO_BANCO; return; }
+    $("desp-de").value = desp.de;
+    $("desp-ate").value = desp.ate;
+    const custo = new Map(desp.custos.map((c) => [chaveCusto(c.item, c.unidade), c.custo]));
+    const valorDe = (r) => (custo.has(chaveCusto(r.item, r.unidade)) ? r.quantidade * custo.get(chaveCusto(r.item, r.unidade)) : null);
+    const regs = desp.registros;
+
+    // Itens da tabela de custos: pratos do cardápio (kg), mais o que já foi lançado ou tem custo.
+    const linhasCusto = new Map();
+    for (const g of window.desperdicioGrupos ? window.desperdicioGrupos() : []) for (const n of g.itens) linhasCusto.set(chaveCusto(n, "kg"), { item: n, unidade: "kg" });
+    for (const c of desp.custos) linhasCusto.set(chaveCusto(c.item, c.unidade), { item: c.item, unidade: c.unidade });
+    for (const r of regs) linhasCusto.set(chaveCusto(r.item, r.unidade), { item: r.item, unidade: r.unidade });
+    const noPeriodo = new Map();
+    for (const r of regs) {
+      const k = chaveCusto(r.item, r.unidade);
+      const p = noPeriodo.get(k) || { qtd: 0, valor: 0 };
+      p.qtd += r.quantidade;
+      p.valor += valorDe(r) || 0;
+      noPeriodo.set(k, p);
+    }
+
+    const porDia = new Map();
+    for (const r of regs) {
+      const d = porDia.get(r.dia) || { kg: 0, valor: 0, semCusto: 0 };
+      if (r.unidade === "kg") d.kg += r.quantidade;
+      const v = valorDe(r);
+      if (v == null) d.semCusto++; else d.valor += v;
+      porDia.set(r.dia, d);
+    }
+    const totalKg = regs.filter((r) => r.unidade === "kg").reduce((s, r) => s + r.quantidade, 0);
+    const totalValor = regs.reduce((s, r) => s + (valorDe(r) || 0), 0);
+    const semCusto = regs.filter((r) => valorDe(r) == null).length;
+    const periodo = desp.de === desp.ate ? diaBR(desp.de) : `${diaBR(desp.de)} a ${diaBR(desp.ate)}`;
+
+    box.innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="r">Sobras (kg) · ${esc(periodo)}</div><div class="v">${kgFmt(totalKg)} kg</div></div>
+        <div class="kpi"><div class="r">Valor desperdiçado</div><div class="v">${brl(totalValor)}</div></div>
+        <div class="kpi"><div class="r">Registros sem custo</div><div class="v">${semCusto}</div></div>
+      </div>
+      ${regs.length ? "" : `<div class="cartao vazio">Nenhuma sobra registrada em ${esc(periodo)}.</div>`}
+      ${porDia.size ? `<div class="cartao"><h3>Por dia</h3><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Dia</th><th>Sobras (kg)</th><th>Valor</th><th>Sem custo</th></tr></thead><tbody>
+        ${[...porDia.entries()].map(([d, v]) => `<tr><td>${diaBR(d)}</td><td>${kgFmt(v.kg)}</td><td>${brl(v.valor)}</td><td>${v.semCusto || ""}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}
+      ${regs.length ? `<div class="cartao"><h3>Registros</h3><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Dia</th><th>Turno</th><th>Horário</th><th>Responsável</th><th>Item</th><th>Qtd.</th><th>Custo</th><th>Valor</th><th></th></tr></thead><tbody>
+        ${regs.map((r) => { const v = valorDe(r); const c = custo.get(chaveCusto(r.item, r.unidade)); return `<tr><td>${diaBR(r.dia)}</td><td>${esc(r.turno)}</td><td>${esc(r.horario)}</td><td>${esc(r.responsavel)}</td><td>${esc(r.item)}</td><td>${kgFmt(r.quantidade)} ${esc(r.unidade)}</td><td>${c == null ? '<span class="muted">—</span>' : brl(c) + "/" + esc(r.unidade)}</td><td>${v == null ? '<span class="muted">sem custo</span>' : brl(v)}</td><td><button type="button" class="botao pequeno secundario" data-desp-apagar="${r.id}">Apagar</button></td></tr>`; }).join("")}
+      </tbody></table></div></div>` : ""}
+      <div class="cartao"><h3>Custo por item</h3>
+        <p class="muted">Preço de custo por kg (ou por unidade/porção). O valor desperdiçado é a quantidade × o custo. Deixe em branco o que ainda não tiver custo.</p>
+        <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Item</th><th>Unidade</th><th>Custo (R$)</th><th>No período</th><th>Valor no período</th></tr></thead><tbody>
+        ${[...linhasCusto.values()].map((l) => { const k = chaveCusto(l.item, l.unidade); const c = custo.get(k); const p = noPeriodo.get(k); return `<tr><td>${esc(l.item)}</td><td>${esc(l.unidade)}</td>
+          <td><input type="text" inputmode="decimal" class="desp-custo" data-item="${esc(l.item)}" data-un="${esc(l.unidade)}" value="${c == null ? "" : String(c).replace(".", ",")}" placeholder="0,00" style="width:110px;margin:0" /></td>
+          <td>${p ? kgFmt(p.qtd) + " " + esc(l.unidade) : ""}</td><td>${p && custo.has(k) ? brl(p.valor) : ""}</td></tr>`; }).join("")}
+        </tbody></table></div></div>`;
+  }
+  $("desp-de").addEventListener("change", () => renderDesperdicio());
+  $("desp-ate").addEventListener("change", () => renderDesperdicio());
+  $("btn-desp-hoje").addEventListener("click", () => { $("desp-de").value = ""; $("desp-ate").value = ""; renderDesperdicio(); });
+  $("btn-desp-7").addEventListener("click", () => { const ate = (desp && desp.hoje) || $("desp-ate").value; if (ate) renderDesperdicio(diaMenosLocal(ate, 6), ate); else renderDesperdicio(); });
+  $("desp-conteudo").addEventListener("change", async (ev) => {
+    const inp = ev.target.closest(".desp-custo");
+    if (!inp) return;
+    try {
+      await rpc("admin_desperdicio_custo", { p_senha: senha, p_item: inp.dataset.item, p_unidade: inp.dataset.un, p_custo: inp.value.trim() });
+      toast("Custo salvo");
+      renderDesperdicio();
+    } catch (e) { toast(e.message, true); }
+  });
+  $("desp-conteudo").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-desp-apagar]");
+    if (!b || !confirm("Apagar este registro de sobra?")) return;
+    try { await rpc("admin_desperdicio_apagar", { p_senha: senha, p_id: Number(b.dataset.despApagar) }); toast("Registro apagado"); renderDesperdicio(); }
+    catch (e) { toast(e.message, true); }
+  });
+  $("btn-desp-xlsx").addEventListener("click", () => {
+    if (!desp || !desp.conectado) return toast("Nada para exportar", true);
+    if (!window.XLSX) return toast("Não foi possível carregar o gerador de Excel.", true);
+    const custo = new Map(desp.custos.map((c) => [chaveCusto(c.item, c.unidade), c.custo]));
+    const linhas = desp.registros.map((r) => {
+      const c = custo.get(chaveCusto(r.item, r.unidade));
+      return { Dia: diaBR(r.dia), Turno: r.turno, Horário: r.horario, Responsável: r.responsavel, Item: r.item, Quantidade: r.quantidade, Unidade: r.unidade, Custo: c == null ? "" : c, Valor: c == null ? "" : Math.round(r.quantidade * c * 100) / 100 };
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ "": "Sem dados" }]), "Desperdício");
+    XLSX.writeFile(wb, `desperdicio-${desp.de}-a-${desp.ate}.xlsx`);
   });
 
   // ---------- Dashboard (só admin) ----------

@@ -42,7 +42,9 @@ async function db(falha) {
 // (advisory lock): vários celulares abrindo juntos não travam uns aos outros com ALTER TABLE.
 async function migrar() {
   const [{ pronto }] = await sql`select exists (select 1 from information_schema.columns
-    where table_schema = current_schema() and table_name = 'ep_lancamento' and column_name = 'parte') as pronto`;
+      where table_schema = current_schema() and table_name = 'ep_lancamento' and column_name = 'parte')
+    and exists (select 1 from information_schema.tables
+      where table_schema = current_schema() and table_name = 'ep_desperdicio_custo') as pronto`;
   if (!pronto) await sql.begin(async (t) => {
     await t`select pg_advisory_xact_lock(724501)`;
     await t.unsafe(`
@@ -88,6 +90,26 @@ async function migrar() {
     );
     alter table ep_lancamento add column if not exists parte text;
     create index if not exists ep_lancamento_atendimento on ep_lancamento (atendimento_id);
+    create table if not exists ep_desperdicio (
+      id bigserial primary key,
+      dia date not null,
+      turno text not null,
+      horario text not null,
+      garcom_id int references ep_garcom(id),
+      responsavel text not null,
+      item text not null,
+      quantidade numeric(10,3) not null,
+      unidade text not null default 'kg',
+      criado_em timestamptz not null default now()
+    );
+    create index if not exists ep_desperdicio_dia on ep_desperdicio (dia);
+    create table if not exists ep_desperdicio_custo (
+      item text not null,
+      unidade text not null,
+      custo numeric(10,2) not null,
+      atualizado_em timestamptz not null default now(),
+      primary key (item, unidade)
+    );
   `);
   });
   // Equipe inicial (nomes e PINs ficam só no arquivo privado da Vercel, fora do GitHub).
@@ -249,6 +271,17 @@ async function resumoCaixa(s, dia) {
 }
 
 const hojeSql = (s) => s`select (now() at time zone ${FUSO})::date::text as hoje`;
+
+// ---------- Desperdício (sobras do dia, por turno) ----------
+const TURNOS = ["Manhã", "Tarde", "Noite"];
+const UNIDADES_DESPERDICIO = ["kg", "unid.", "porção"];
+const DIAS_PARA_TRAS = 3; // a equipe pode lançar sobras de até 3 dias atrás (turno da noite, esquecimento)
+const ehDia = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+function diaMenos(dia, n) {
+  const d = new Date(`${dia}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
 const papelValido = (p) => (PAPEIS.includes(p) ? p : "garcom");
 const listaEquipe = (s) => s`select id, nome, papel, ativo, criado_em from ep_garcom order by ativo desc, papel, nome`;
 
@@ -259,7 +292,7 @@ export function funcoesGarcom({ falha, checarSenha }) {
     async garcom_lista({ p_papel } = {}) {
       if (!bancoConectado()) return { conectado: false, garcons: [] };
       const s = await db(falha);
-      const papeis = p_papel === "caixa" ? ["caixa"] : ["garcom"];
+      const papeis = p_papel === "caixa" ? ["caixa"] : p_papel === "todos" ? PAPEIS : ["garcom"];
       return { conectado: true, garcons: await s`select id, nome, papel from ep_garcom where ativo and papel in ${s(papeis)} order by papel = 'garcom' desc, nome` };
     },
 
@@ -445,6 +478,96 @@ export function funcoesGarcom({ falha, checarSenha }) {
           from ep_atendimento where status = 'fechado' and dia = ${hoje}::date - 1`,
       ]);
       return { conectado: true, hoje, dias, porDia, porHora, top, porParte, porForma, porGarcom, abertas, hojeResumo: resumoHoje[0], ontemResumo: resumoOntem[0] };
+    },
+
+    // Sobras do dia lançadas pela equipe (sem custo; o custo é só do painel).
+    async garcom_desperdicio_dia({ p_token, p_dia }) {
+      const { s, u } = await usuarioDoToken(p_token, falha);
+      const [{ hoje }] = await hojeSql(s);
+      const dia = ehDia(p_dia) ? p_dia : hoje;
+      const registros = await s`select id, dia::text as dia, turno, horario, responsavel, item, quantidade::float as quantidade, unidade,
+          (garcom_id = ${u.id} and dia = ${hoje}::date) as pode_apagar
+        from ep_desperdicio where dia = ${dia} order by criado_em`;
+      return { hoje, dia, usuario: u.nome, turnos: TURNOS, unidades: UNIDADES_DESPERDICIO, registros };
+    },
+
+    async garcom_desperdicio_registrar({ p_token, p_dia, p_turno, p_horario, p_itens }) {
+      const { s, u } = await usuarioDoToken(p_token, falha);
+      const [{ hoje }] = await hojeSql(s);
+      const dia = ehDia(p_dia) ? p_dia : hoje;
+      if (dia > hoje) falha("A data não pode ser no futuro.");
+      if (dia < diaMenos(hoje, DIAS_PARA_TRAS)) falha(`Só dá para lançar sobras dos últimos ${DIAS_PARA_TRAS} dias. Fale com o gerente.`);
+      if (!TURNOS.includes(p_turno)) falha("Escolha o turno.");
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(p_horario || ""))) falha("Informe o horário (HH:MM).");
+      const itens = Array.isArray(p_itens) ? p_itens : [];
+      if (!itens.length) falha("Informe pelo menos um item com a quantidade.");
+      if (itens.length > 40) falha("Muitos itens de uma vez. Envie em duas partes.");
+      const linhas = itens.map((i) => {
+        const item = String(i?.item || "").trim().slice(0, 120);
+        const quantidade = Math.round(Number(String(i?.quantidade ?? "").replace(",", ".")) * 1000) / 1000;
+        if (!item) falha("Há um item sem nome.");
+        if (!isFinite(quantidade) || quantidade <= 0 || quantidade > 999) falha(`Quantidade inválida em "${item}".`);
+        return {
+          dia, turno: p_turno, horario: p_horario, garcom_id: u.id, responsavel: u.nome, item, quantidade,
+          unidade: UNIDADES_DESPERDICIO.includes(i?.unidade) ? i.unidade : "kg",
+        };
+      });
+      await s`insert into ep_desperdicio ${s(linhas, "dia", "turno", "horario", "garcom_id", "responsavel", "item", "quantidade", "unidade")}`;
+      return { ok: true, registrados: linhas.length };
+    },
+
+    // Quem lançou pode apagar o próprio registro no mesmo dia; o admin apaga qualquer um.
+    async garcom_desperdicio_apagar({ p_token, p_id }) {
+      const { s, u } = await usuarioDoToken(p_token, falha);
+      const [{ hoje }] = await hojeSql(s);
+      const [r] = await s`select id, garcom_id, dia::text as dia from ep_desperdicio where id = ${Number(p_id) || 0}`;
+      if (!r) falha("Registro não encontrado.");
+      if (u.papel !== "admin" && (r.garcom_id !== u.id || r.dia !== hoje)) falha("Só dá para apagar o seu próprio registro de hoje. Peça ao gerente.");
+      await s`delete from ep_desperdicio where id = ${r.id}`;
+      return { ok: true };
+    },
+
+    // Painel: sobras do período com o custo por item, para calcular o valor real desperdiçado.
+    async admin_desperdicio({ p_senha, p_de, p_ate }) {
+      await checarSenha(p_senha);
+      if (!bancoConectado()) return { conectado: false };
+      const s = await db(falha);
+      const [{ hoje }] = await hojeSql(s);
+      let ate = ehDia(p_ate) ? p_ate : hoje, de = ehDia(p_de) ? p_de : ate;
+      if (de > ate) [de, ate] = [ate, de];
+      const [registros, custos] = await Promise.all([
+        s`select d.id, d.dia::text as dia, d.turno, d.horario, d.responsavel, d.item, d.quantidade::float as quantidade, d.unidade,
+            c.custo::float as custo
+          from ep_desperdicio d left join ep_desperdicio_custo c on c.item = d.item and c.unidade = d.unidade
+          where d.dia between ${de}::date and ${ate}::date order by d.dia desc, d.criado_em`,
+        s`select item, unidade, custo::float as custo from ep_desperdicio_custo order by item`,
+      ]);
+      return { conectado: true, hoje, de, ate, registros, custos };
+    },
+
+    async admin_desperdicio_apagar({ p_senha, p_id }) {
+      await checarSenha(p_senha);
+      const s = await db(falha);
+      await s`delete from ep_desperdicio where id = ${Number(p_id) || 0}`;
+      return { ok: true };
+    },
+
+    // Custo por unidade (kg, unid. ou porção) de cada item; vazio apaga o custo.
+    async admin_desperdicio_custo({ p_senha, p_item, p_unidade, p_custo }) {
+      await checarSenha(p_senha);
+      const s = await db(falha);
+      const item = String(p_item || "").trim().slice(0, 120);
+      if (!item) falha("Item inválido.");
+      const unidade = UNIDADES_DESPERDICIO.includes(p_unidade) ? p_unidade : "kg";
+      if (p_custo === "" || p_custo == null) {
+        await s`delete from ep_desperdicio_custo where item = ${item} and unidade = ${unidade}`;
+        return { ok: true };
+      }
+      const custo = n2(Number(String(p_custo).replace(",", ".")));
+      if (!isFinite(custo) || custo < 0 || custo > 99999) falha("Custo inválido.");
+      await s`insert into ep_desperdicio_custo (item, unidade, custo) values (${item}, ${unidade}, ${custo})
+        on conflict (item, unidade) do update set custo = excluded.custo, atualizado_em = now()`;
+      return { ok: true };
     },
   };
 }
