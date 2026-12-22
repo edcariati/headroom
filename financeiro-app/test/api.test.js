@@ -314,3 +314,10 @@ test('semeadura dos cadastros iniciais não derruba o app se o armazenamento rec
   assert.ok(x.servicos.length >= 160);
   assert.ok((await outro.listar('dados/meta/')).length >= 5); // todos os marcadores gravados no fim
 });
+
+test('rota saude usa o armazenamento e não devolve dados (mantém o banco ativo)', async () => {
+  const store = new StoreMemoria();
+  let listou = 0; const orig = store.listar.bind(store); store.listar = (p) => { listou++; return orig(p); };
+  const r = await tratar({ metodo: 'GET', rota: 'saude', ip: '1.1.1.1' }, { store, senha: 'x-secreta-123', hoje: () => HOJE });
+  assert.equal(r.status, 200); assert.deepEqual(r.corpo, { ok: true }); assert.ok(listou >= 1);
+});

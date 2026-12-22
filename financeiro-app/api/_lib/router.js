@@ -44,6 +44,8 @@ export async function tratar(req, ctx) {
     const usuario = sessao?.usuario ? await U.acharPorEmail(store, sessao.usuario) : null;
     const autenticado = !exigeSenha || (!!sessao && (!sessao.usuario || !!usuario?.ativo));
 
+    // Chamada diária da Vercel (cron): usa o banco só para ele não ser pausado por falta de uso. Não devolve dado nenhum.
+    if (a === 'saude' && metodo === 'GET') { await store.listar('usuarios/'); return ok({ ok: true }); }
     if (a === 'sessao' && metodo === 'GET') return ok({ autenticado, exige_senha: exigeSenha, usuario: autenticado && usuario ? U.publico(usuario) : null });
     if (a === 'login' && metodo === 'POST') {
       if (!exigeSenha) return ok({ ok: true });
